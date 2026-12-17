@@ -1,0 +1,6 @@
+{
+  "name": "Bingo Server",
+  "description": "Offline-first local network Android Bingo Server with embedded Ktor HTTP/WebSocket host, QR code joining, Room persistence, and security controls.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

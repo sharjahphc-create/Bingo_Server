@@ -1,0 +1,277 @@
+<resources>
+    <string name="app_name">Bingo Server</string>
+
+    <!-- Navigation -->
+    <string name="nav_server">Server</string>
+    <string name="nav_players">Players</string>
+    <string name="nav_audit">Audit Log</string>
+    <string name="nav_settings">Settings</string>
+
+    <!-- First-run Admin PIN Setup -->
+    <string name="pin_setup_title">Set Administrator PIN</string>
+    <string name="pin_setup_subtitle">Protect host operations and remote admin endpoints on your local network. Stored using salted PBKDF2 hashing.</string>
+    <string name="pin_input_label">Administrator PIN (4–8 digits)</string>
+    <string name="pin_confirm_label">Confirm PIN</string>
+    <string name="pin_setup_action">Save PIN &amp; Continue</string>
+    <string name="pin_error_length">PIN must be 4 to 8 numeric digits.</string>
+    <string name="pin_error_mismatch">PIN entries do not match.</string>
+
+    <!-- Server Control Deck -->
+    <string name="server_status_running">Running</string>
+    <string name="server_status_stopped">Stopped</string>
+    <string name="server_status_starting">Starting</string>
+    <string name="server_status_error">Error</string>
+    <string name="action_start_server">Start Server</string>
+    <string name="action_stop_server">Stop Server</string>
+    <string name="action_copy_url">Copy URL</string>
+    <string name="action_refresh_network">Refresh Network</string>
+    <string name="action_expand_qr">Expand QR</string>
+    <string name="action_new_lobby">New Lobby</string>
+    <string name="label_connection_details">Network &amp; Join Address</string>
+    <string name="label_local_ip">Local IP</string>
+    <string name="label_port">Port</string>
+    <string name="label_network_type">Network</string>
+    <string name="label_game_code">Lobby Code</string>
+    <string name="label_qr_join">Scan to Join in Browser</string>
+    <string name="label_qr_subtitle">Connect player devices to the same Wi-Fi or Android hotspot, then scan.</string>
+    <string name="label_qr_unavailable">Start the server on a Wi-Fi or Hotspot network to generate a join QR code.</string>
+    <string name="metric_registered_players">Registered</string>
+    <string name="metric_connected_players">Connected</string>
+    <string name="metric_active_sessions">Sessions</string>
+    <string name="metric_card_limit">Max Cards</string>
+    <string name="snackbar_url_copied">Connection URL copied</string>
+    <string name="network_offline_hint">No local Wi-Fi or hotspot IP detected. Enable Wi-Fi or Mobile Hotspot so players can connect.</string>
+    <string name="notification_permission_banner">Allow notifications so the server status remains visible while running in the background.</string>
+    <string name="action_allow_notifications">Allow</string>
+
+    <!-- Players Screen -->
+    <string name="players_header_title">Registered Players</string>
+    <string name="players_empty_title">No players in the lobby yet</string>
+    <string name="players_empty_body">Start the server and share the QR code or local URL. Players join directly from any mobile or desktop browser.</string>
+    <string name="status_connected">Connected</string>
+    <string name="status_disconnected">Disconnected</string>
+    <string name="status_revoked">Revoked</string>
+    <string name="action_revoke_session">Revoke</string>
+    <string name="revoke_dialog_title">Revoke Player Session?</string>
+    <string name="revoke_dialog_message">This immediately disconnects the player WebSocket and invalidates their bearer token. The event will be logged.</string>
+    <string name="action_confirm_revoke">Revoke Session</string>
+    <string name="action_cancel">Cancel</string>
+    <string name="action_close">Close</string>
+
+    <!-- Audit Log Screen -->
+    <string name="audit_header_title">Security &amp; Event Audit Log</string>
+    <string name="audit_empty_title">No audit records yet</string>
+    <string name="audit_empty_body">Server lifecycle events, player registrations, authentication checks, and session revocations appear here.</string>
+    <string name="filter_all">All</string>
+    <string name="filter_admin">Admin</string>
+    <string name="filter_player">Player</string>
+    <string name="filter_system">System</string>
+
+    <!-- Settings Screen -->
+    <string name="settings_header_title">Server Configuration</string>
+    <string name="settings_section_network">Host &amp; Lobby Defaults</string>
+    <string name="settings_section_security">Security &amp; Access Control</string>
+    <string name="settings_server_name">Server Name</string>
+    <string name="settings_server_port">Listening Port (1024–65535)</string>
+    <string name="settings_max_cards">Default Max Cards / Player</string>
+    <string name="settings_token_expiry">Session Expiry (Minutes)</string>
+    <string name="settings_bingo_format">Default Bingo Format</string>
+    <string name="format_75_ball">75-Ball</string>
+    <string name="format_90_ball">90-Ball</string>
+    <string name="action_save_settings">Save Settings</string>
+    <string name="action_change_pin">Update Admin PIN</string>
+    <string name="action_revoke_all_sessions">Revoke All Sessions</string>
+    <string name="settings_port_restart_note">Port changes take effect on the next server start.</string>
+    <string name="security_notice_title">Local Network HTTP Notice</string>
+    <string name="security_notice_body">Traffic runs over unencrypted HTTP on your local Wi-Fi or hotspot. Anyone on an untrusted shared Wi-Fi network could observe local traffic. Use a private network, rotate the Admin PIN regularly, and revoke inactive sessions.</string>
+    <string name="dialog_change_pin_title">Update Administrator PIN</string>
+    <string name="dialog_current_pin_label">Current PIN</string>
+    <string name="dialog_new_pin_label">New PIN (4–8 digits)</string>
+    <string name="dialog_confirm_new_pin_label">Confirm New PIN</string>
+    <string name="dialog_revoke_all_title">Revoke All Active Sessions?</string>
+    <string name="dialog_revoke_all_body">All connected browser clients and admin tokens will be disconnected and required to re-authenticate.</string>
+    <string name="snackbar_settings_saved">Settings saved</string>
+    <string name="snackbar_pin_updated">Administrator PIN updated</string>
+    <string name="snackbar_sessions_revoked">All active sessions revoked</string>
+
+    <!-- Foreground Service Notification -->
+    <string name="notif_channel_name">Bingo Server Status</string>
+    <string name="notif_channel_description">Keeps the local network Bingo Server active in the background.</string>
+    <string name="notif_title_running">Bingo Server Running</string>
+    <string name="notif_action_stop">Stop Server</string>
+
+    <!-- Content Descriptions -->
+    <string name="cd_qr_code">Join Bingo Server QR code</string>
+    <string name="cd_copy_url">Copy server join URL</string>
+    <string name="cd_refresh_network">Refresh local IP address</string>
+    <string name="cd_expand_qr">Expand QR code full screen</string>
+    <string name="cd_revoke_player">Revoke player session</string>
+    <string name="cd_server_icon">Server status icon</string>
+    <string name="cd_inspect_cards">Inspect player cards</string>
+    <string name="cd_assign_cards">Assign cards to player</string>
+
+    <!-- Phase 2: Game Console & Multi-Card Management -->
+    <string name="nav_game">Game</string>
+    <string name="game_console_title">Game Console</string>
+    <string name="action_new_game">New Game</string>
+    <string name="action_start_game">Start Game</string>
+    <string name="action_resume_game">Resume</string>
+    <string name="action_pause_game">Pause</string>
+    <string name="action_finish_game">Finish</string>
+    <string name="action_call_next">Call Next Number</string>
+    <string name="action_manual_call">Manual Call</string>
+    <string name="action_auto_call_start">Start Auto-Call</string>
+    <string name="action_auto_call_stop">Stop Auto-Call</string>
+    <string name="label_last_called">Last Called Number</string>
+    <string name="label_no_calls_yet">Ready to draw</string>
+    <string name="label_auto_caller">Automatic Caller</string>
+    <string name="label_recent_calls">Recent Calls</string>
+    <string name="label_master_board">Caller Board</string>
+    <string name="metric_assigned_cards">Assigned</string>
+    <string name="metric_active_cards">Active</string>
+    <string name="metric_remaining_balls">Remaining</string>
+    <string name="dialog_create_game_title">Create Bingo Game</string>
+    <string name="label_game_title">Game Title</string>
+    <string name="action_create_game">Create Game</string>
+    <string name="dialog_manual_call_title">Call Specific Number</string>
+    <string name="label_number_input">Number</string>
+    <string name="action_call_number">Call Number</string>
+    <string name="action_assign_all">Assign All</string>
+    <string name="dialog_assign_cards_title">Assign Cards</string>
+    <string name="label_auto_assign_count">Auto-Assign Count</string>
+    <string name="label_manual_card_number">Specific Card Number (Optional)</string>
+    <string name="action_auto_assign">Auto-Assign</string>
+    <string name="action_manual_assign">Manual Assign</string>
+    <string name="dialog_assign_all_title">Auto-Assign Cards to All Players</string>
+    <string name="label_cards_per_player">Target Cards Per Player</string>
+    <string name="dialog_player_cards_title">Assigned Cards</string>
+    <string name="label_no_cards_assigned">No cards assigned to this player yet.</string>
+    <string name="action_void_card">Void</string>
+
+    <!-- Phase 4: Winning Patterns & Winner Review -->
+    <string name="action_manage_patterns">Patterns</string>
+    <string name="dialog_patterns_title">Winning Patterns</string>
+    <string name="label_preset_pattern">Built-in preset</string>
+    <string name="label_custom_pattern">Custom pattern</string>
+    <string name="cd_delete_pattern">Delete custom pattern</string>
+    <string name="action_new_custom_pattern">Create Custom Pattern</string>
+    <string name="action_apply_patterns">Apply</string>
+    <string name="dialog_custom_pattern_title">Custom Pattern Editor</string>
+    <string name="label_pattern_name">Pattern Name</string>
+    <string name="hint_pattern_editor_75">Tap squares to toggle required cells (%1$d selected, min 2).</string>
+    <string name="hint_pattern_editor_90">Select which ticket rows must be completed:</string>
+    <string name="action_clear_grid">Clear</string>
+    <string name="action_frame_preset">Outer Frame</string>
+    <string name="action_save_pattern">Save Pattern</string>
+    <string name="label_winners_section">Detected &amp; Confirmed Winners</string>
+    <string name="label_near_bingo">Near-Bingo Watch (1 Away)</string>
+    <string name="label_card_unavailable">Card snapshot unavailable.</string>
+    <string name="action_confirm_winner">Confirm Winner</string>
+    <string name="action_dispute_winner">Dispute</string>
+    <string name="action_disqualify_winner">Disqualify</string>
+    <string name="label_override_reason">Audit Reason (Required)</string>
+    <string name="action_submit_override">Save Override</string>
+
+    <!-- Phase 5: Live Monitoring, TV Display & Voice Announcements -->
+    <string name="tab_live_monitor">Live Monitor</string>
+    <string name="tab_manage_cards">Manage Cards</string>
+    <string name="label_tv_display">TV / Large-Screen Display</string>
+    <string name="label_tv_display_hint">Open on any Smart TV, tablet, or laptop on the same Wi-Fi for a live big-screen caller board.</string>
+    <string name="cd_copy_tv_url">Copy TV display URL</string>
+    <string name="cd_tv_qr">Show TV display QR code</string>
+    <string name="cd_cast_screen">Open wireless Cast settings</string>
+    <string name="snackbar_tv_url_copied">TV display URL copied</string>
+    <string name="snackbar_cast_unavailable">Wireless Cast settings unavailable on this device. Open TV URL in a TV browser instead.</string>
+    <string name="dialog_tv_qr_title">Open TV Display</string>
+    <string name="monitor_search_placeholder">Filter players or card #</string>
+    <string name="monitor_filter_all">All</string>
+    <string name="monitor_filter_near_bingo">Near Bingo</string>
+    <string name="monitor_filter_winners">Winners</string>
+    <string name="monitor_filter_connected">Connected</string>
+    <string name="monitor_filter_disconnected">Offline</string>
+    <string name="monitor_metric_near_bingo">1 Away</string>
+    <string name="monitor_metric_winners">Winners</string>
+    <string name="monitor_empty_filter">No players match the current filter.</string>
+    <string name="action_inspect_card">Inspect</string>
+    <string name="settings_section_voice">Offline Voice Announcements</string>
+    <string name="settings_voice_enable">Announce Called Numbers</string>
+    <string name="settings_voice_enable_desc">Speaks every drawn number aloud on this Android device using offline text-to-speech.</string>
+    <string name="settings_voice_winners">Announce Winners</string>
+    <string name="settings_voice_winners_desc">Speaks detected Bingo claims and officially confirmed winners.</string>
+    <string name="settings_voice_rate">Speech Rate</string>
+    <string name="voice_rate_slow">Slow</string>
+    <string name="voice_rate_normal">Normal</string>
+    <string name="voice_rate_brisk">Brisk</string>
+    <string name="action_test_voice">Test Voice</string>
+    <string name="cd_toggle_voice">Toggle voice number announcements</string>
+
+    <!-- Phase 6: Local Backup, Verified Restore, Game History & Fault Recovery -->
+    <string name="settings_section_backup">Backup, Restore &amp; Game History</string>
+    <string name="settings_backup_subtitle">Export or restore your local SQLite database using Android system storage (no broad storage permission required). Admin PIN and active session tokens are never exported.</string>
+    <string name="action_export_backup">Export Backup</string>
+    <string name="action_restore_backup">Restore Backup</string>
+    <string name="action_view_history">Game History &amp; Winners</string>
+    <string name="dialog_restore_title">Confirm Database Restore</string>
+    <string name="dialog_restore_security_note">SHA-256 integrity verified. Restoring will replace current games, players, cards, and logs on this device. Your Admin PIN will be preserved and all active sessions will be signed out.</string>
+    <string name="action_confirm_restore">Restore Now</string>
+    <string name="dialog_history_title">Game History &amp; Winners</string>
+    <string name="history_empty_title">No recorded games yet</string>
+    <string name="history_empty_body">Completed and active Bingo games, along with their confirmed and detected winners, appear here.</string>
+    <string name="metric_db_games">Games</string>
+    <string name="metric_db_cards">Cards</string>
+    <string name="metric_db_calls">Calls</string>
+    <string name="metric_db_winners">Winners</string>
+    <string name="recovery_banner_title">Interrupted Game Recovered</string>
+    <string name="action_dismiss">Dismiss</string>
+
+    <!-- Persistent Room Code, Fullscreen TV View & Simple Screen Cast -->
+    <string name="action_rotate_code">New Code</string>
+    <string name="cd_rotate_code">Generate a new room code</string>
+    <string name="dialog_rotate_code_title">Generate New Room Code?</string>
+    <string name="dialog_rotate_code_body">Generating a new room code disconnects all current players so everyone must scan or enter the new code. Use New Lobby or New Game instead to play another round with the same code.</string>
+    <string name="action_confirm_rotate_code">Generate New Code</string>
+    <string name="create_game_same_code_note">Connected players and the current room code carry over automatically—no need to scan again.</string>
+    <string name="label_tv_cast_section">TV Display &amp; Screen Cast</string>
+    <string name="label_tv_cast_simple_hint">Tap Cast Screen to mirror your phone to a TV, then tap Show TV View for the fullscreen animated bingo machine.</string>
+    <string name="action_show_tv_view">Show TV View</string>
+    <string name="action_cast_screen">Cast Screen</string>
+    <string name="cd_close_tv_view">Close fullscreen TV display</string>
+    <string name="dialog_cast_guide_title">Cast Your Screen to TV</string>
+    <string name="dialog_cast_guide_body">1. Swipe down twice from the top of your phone to open Quick Settings.\n2. Tap Cast, Smart View, or Screen Cast and choose your TV.\n3. Return here and tap Show TV View to fill the TV screen with the animated bingo machine.</string>
+    <string name="action_open_settings">Device Settings</string>
+
+    <!-- Bingo Showtime: TV Display Settings -->
+    <string name="settings_section_tv_display">TV Showtime Display</string>
+    <string name="settings_tv_display_subtitle">Customize animations, sound, voice, and live progress on the TV screen without interrupting the active game.</string>
+    <string name="settings_tv_mode">Entertainment Mode</string>
+    <string name="tv_mode_classic">Classic</string>
+    <string name="tv_mode_roulette">Roulette</string>
+    <string name="tv_mode_showtime">Showtime</string>
+    <string name="settings_tv_anim_duration">Draw Animation Duration (%1$.1fs)</string>
+    <string name="settings_tv_globe_anim">Animated Glass Globe</string>
+    <string name="settings_tv_globe_anim_desc">Show rotating 3D glass globe and ball extraction during draws.</string>
+    <string name="settings_tv_sfx">TV Sound Effects</string>
+    <string name="settings_tv_sfx_desc">Play mixing, reveal, near-win, and celebration sound effects on TV.</string>
+    <string name="settings_tv_voice">TV Voice Announcements</string>
+    <string name="settings_tv_voice_desc">Use TV browser speech synthesis to announce numbers and winners.</string>
+    <string name="settings_tv_bgm">TV Background Music</string>
+    <string name="settings_tv_bgm_desc">Play soft lounge music on the TV screen (auto-ducks during calls).</string>
+    <string name="settings_tv_volume">TV Volume (%1$d%%)</string>
+    <string name="settings_tv_near_win_anim">Near-Win Excitement Alerts</string>
+    <string name="settings_tv_near_win_anim_desc">Highlight players who are 1 number away with a gold alert banner.</string>
+    <string name="settings_tv_confetti">Winner Confetti</string>
+    <string name="settings_tv_confetti_desc">Show gold confetti burst when a Bingo winner is celebrated.</string>
+    <string name="settings_tv_celebration_duration">Winner Celebration Duration (%1$ds)</string>
+    <string name="settings_tv_recent_numbers">Show Recent Numbers</string>
+    <string name="settings_tv_needed_tracker">Show Numbers Needed to Win</string>
+    <string name="settings_tv_needed_tracker_desc">Display live player card progress and missing calls on the TV panel.</string>
+    <string name="settings_tv_max_entries">Max Tracker Cards Shown</string>
+    <string name="settings_tv_max_remaining">Track Cards Within (Numbers Left)</string>
+    <string name="settings_tv_low_perf">Low-Performance TV Mode</string>
+    <string name="settings_tv_low_perf_desc">Use lighter globe &amp; confetti rendering for older Smart TVs.</string>
+    <string name="action_test_tv_animation">Test Animation</string>
+    <string name="action_test_tv_announcement">Test Announcement</string>
+    <string name="label_tv_mode_badge">Mode: %1$s</string>
+</resources>
+
+

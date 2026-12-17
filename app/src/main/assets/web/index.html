@@ -1,0 +1,262 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Bingo Server — Player Dashboard</title>
+    <link rel="stylesheet" href="/assets/styles.css">
+</head>
+<body data-dauber="teal">
+    <!-- Subtle offline celebration canvas (respects prefers-reduced-motion) -->
+    <canvas id="confetti-canvas" class="confetti-canvas" aria-hidden="true"></canvas>
+
+    <!-- Sticky Compact Caller Bar (shown when hero caller scrolls off screen) -->
+    <div id="sticky-caller-bar" class="sticky-caller hidden" aria-hidden="true">
+        <div class="sticky-caller-inner">
+            <div class="sticky-ball-wrap">
+                <div id="sticky-ball" class="mini-ball ball-tone-neutral">
+                    <span id="sticky-ball-prefix" class="mini-ball-prefix">BALL</span>
+                    <span id="sticky-ball-value" class="mini-ball-value">--</span>
+                </div>
+                <div class="sticky-meta">
+                    <strong id="sticky-call-order" class="mono">Waiting</strong>
+                    <span id="sticky-hit-summary" class="sticky-hit-text">No calls yet</span>
+                </div>
+            </div>
+            <div class="sticky-actions">
+                <button id="sticky-catchup-btn" type="button" class="btn-chip btn-chip-accent hidden">Catch Up</button>
+                <button id="sticky-top-btn" type="button" class="btn-chip">Top</button>
+            </div>
+        </div>
+    </div>
+
+    <main id="app-shell" class="shell">
+        <header class="topbar">
+            <div class="brand-row">
+                <div id="brand-mark" class="brand-mark" aria-hidden="true">75</div>
+                <div class="brand-copy">
+                    <h1 id="server-name" class="brand-title">Local Bingo Host</h1>
+                    <p id="server-subtitle" class="brand-sub">Offline Local Network Server</p>
+                </div>
+            </div>
+            <div id="connection-pill" class="status-pill status-idle" role="status" aria-live="polite">
+                <span class="dot" aria-hidden="true"></span>
+                <span id="connection-label">Lobby Ready</span>
+            </div>
+        </header>
+
+        <div id="toast-stack" class="toast-stack" aria-live="polite" aria-atomic="false"></div>
+
+        <!-- Join Lobby View (shown before authentication) -->
+        <div id="join-view">
+            <section class="meta-strip" aria-label="Lobby Details">
+                <div class="meta-item">
+                    <span class="meta-label">Lobby Code</span>
+                    <strong id="meta-code" class="mono">------</strong>
+                </div>
+                <div class="meta-item">
+                    <span class="meta-label">Format</span>
+                    <strong id="meta-format">75-Ball</strong>
+                </div>
+                <div class="meta-item">
+                    <span class="meta-label">Max Cards</span>
+                    <strong id="meta-cards">4 / player</strong>
+                </div>
+                <div class="meta-item">
+                    <span class="meta-label">Connected</span>
+                    <strong id="meta-connected" class="mono">0 / 0</strong>
+                </div>
+            </section>
+
+            <section id="join-section" class="panel join-panel">
+                <h2>Join Game Lobby</h2>
+                <p class="hint">Enter your display name to register with the Android host. Your cards and called numbers sync automatically over local Wi-Fi.</p>
+
+                <form id="join-form" novalidate>
+                    <div class="field">
+                        <label for="display-name">Display Name</label>
+                        <input
+                            id="display-name"
+                            name="displayName"
+                            type="text"
+                            minlength="2"
+                            maxlength="32"
+                            autocomplete="nickname"
+                            placeholder="e.g. Jordan"
+                            required
+                        />
+                    </div>
+                    <div class="field">
+                        <label for="game-code">Lobby Code (Optional)</label>
+                        <input
+                            id="game-code"
+                            name="gameCode"
+                            type="text"
+                            maxlength="10"
+                            class="mono"
+                            placeholder="Auto-detected from host"
+                        />
+                    </div>
+                    <div id="join-error" class="alert alert-error hidden" role="alert"></div>
+                    <button id="join-submit" type="submit" class="btn-primary">Join Lobby</button>
+                </form>
+            </section>
+        </div>
+
+        <!-- Live Player Dashboard View (shown after joining) -->
+        <div id="dashboard-view" class="dashboard-stack hidden">
+            <!-- Player Header & Controls -->
+            <section class="panel player-bar" aria-label="Player Controls">
+                <div class="player-identity">
+                    <div class="identity-top">
+                        <p class="eyebrow">Playing As</p>
+                        <span id="game-status-badge" class="game-badge game-waiting">Waiting</span>
+                    </div>
+                    <h2 id="player-name-heading" class="player-name">Player</h2>
+                    <p id="game-meta-line" class="muted mono">Code ------ &bull; 75-Ball</p>
+                </div>
+                <div class="player-actions">
+                    <button id="sound-toggle-btn" type="button" class="btn-secondary btn-icon" aria-pressed="false" title="Toggle sound alerts">
+                        <span id="sound-toggle-label">Sound Off</span>
+                    </button>
+                    <button id="reconnect-btn" type="button" class="btn-accent hidden">Reconnect</button>
+                    <button id="sync-btn" type="button" class="btn-secondary">Sync</button>
+                </div>
+                <!-- Visual Target Pattern Preview Strip -->
+                <div id="active-patterns-strip" class="patterns-strip hidden" aria-label="Winning Patterns"></div>
+            </section>
+
+            <!-- Live Winner Announcements Panel -->
+            <section id="winners-panel" class="panel winners-panel hidden" aria-label="Winner Announcements" aria-live="polite">
+                <div class="winners-header">
+                    <h2 class="section-title">Winner Announcements</h2>
+                    <span id="winners-count-label" class="mono muted">0 recorded</span>
+                </div>
+                <div id="winners-list" class="winners-list"></div>
+            </section>
+
+            <!-- Live Called-Number Hero & Recent Strip -->
+            <section id="caller-panel" class="panel caller-panel" aria-label="Live Called Numbers">
+                <div class="caller-hero">
+                    <div id="current-ball" class="bingo-ball ball-empty ball-tone-neutral" aria-live="assertive">
+                        <div class="bingo-ball-core">
+                            <span id="current-ball-prefix" class="ball-prefix">BALL</span>
+                            <span id="current-ball-value" class="ball-value">--</span>
+                        </div>
+                    </div>
+                    <div class="caller-summary">
+                        <div class="caller-counts">
+                            <span id="call-order-label" class="mono strong-text">No numbers called yet</span>
+                            <span id="remaining-count-label" class="mono muted">75 remaining</span>
+                        </div>
+                        <p id="latest-hit-banner" class="hit-summary">Waiting for the host to start calling numbers.</p>
+                    </div>
+                </div>
+
+                <div class="recent-section">
+                    <div class="recent-header">
+                        <span class="meta-label">Recent Numbers</span>
+                        <button id="toggle-all-calls-btn" type="button" class="btn-text" aria-expanded="false" aria-controls="all-calls-drawer">
+                            All Calls (0)
+                        </button>
+                    </div>
+                    <div id="recent-calls-strip" class="recent-strip" role="list" aria-label="Recent called numbers"></div>
+                </div>
+
+                <div id="all-calls-drawer" class="calls-drawer hidden" aria-label="Full Called Number History">
+                    <div class="drawer-header">
+                        <span class="meta-label">Complete Call History</span>
+                        <span id="drawer-order-hint" class="muted">Newest first</span>
+                    </div>
+                    <div id="all-calls-grid" class="all-calls-grid"></div>
+                </div>
+            </section>
+
+            <!-- Multi-Card Workspace -->
+            <section class="panel cards-panel" aria-label="Your Bingo Cards">
+                <div class="cards-toolbar">
+                    <div class="cards-title-block">
+                        <h2 class="section-title">Your Cards</h2>
+                        <p id="cards-count-subtitle" class="muted">0 of 4 cards assigned</p>
+                    </div>
+                    <div class="toolbar-controls">
+                        <div class="segmented" role="group" aria-label="Card display mode">
+                            <button id="view-all-btn" type="button" class="seg-btn seg-active" aria-pressed="true">Grid</button>
+                            <button id="view-single-btn" type="button" class="seg-btn" aria-pressed="false">Single</button>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Interactive Play Controls Bar: Daub Mode, Ink Color, Closest Sort -->
+                <div id="play-controls-bar" class="play-controls-bar hidden" aria-label="Dauber and Sorting Controls">
+                    <div class="play-control-group">
+                        <div class="segmented segmented-compact" role="group" aria-label="Marking mode">
+                            <button id="daub-auto-btn" type="button" class="seg-btn seg-active" aria-pressed="true">Auto-Daub</button>
+                            <button id="daub-manual-btn" type="button" class="seg-btn" aria-pressed="false">Manual Daub</button>
+                        </div>
+                        <button id="catchup-btn" type="button" class="btn-chip btn-chip-accent hidden">
+                            Catch Up (<span id="missed-count">0</span>)
+                        </button>
+                    </div>
+
+                    <div class="play-control-group play-control-right">
+                        <button id="sort-closest-btn" type="button" class="btn-chip" aria-pressed="false" title="Move winning and 1-away cards to the top">
+                            Closest First
+                        </button>
+                        <div class="ink-picker" role="group" aria-label="Dauber ink color">
+                            <span class="ink-label">Ink</span>
+                            <button type="button" class="ink-swatch ink-teal ink-active" data-ink="teal" aria-label="Teal ink" aria-pressed="true"></button>
+                            <button type="button" class="ink-swatch ink-crimson" data-ink="crimson" aria-label="Crimson ink" aria-pressed="false"></button>
+                            <button type="button" class="ink-swatch ink-amber" data-ink="amber" aria-label="Amber ink" aria-pressed="false"></button>
+                            <button type="button" class="ink-swatch ink-cobalt" data-ink="cobalt" aria-label="Cobalt ink" aria-pressed="false"></button>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Card Selector Row (Single-Card Mode) -->
+                <div id="card-selector-bar" class="card-selector-bar hidden">
+                    <button id="prev-card-btn" type="button" class="btn-nav" aria-label="Previous card">&lsaquo;</button>
+                    <div id="card-selector-pills" class="selector-pills" role="tablist" aria-label="Select bingo card"></div>
+                    <button id="next-card-btn" type="button" class="btn-nav" aria-label="Next card">&rsaquo;</button>
+                </div>
+
+                <!-- Empty State when host has not assigned cards yet -->
+                <div id="cards-empty" class="empty-cards">
+                    <h3>Waiting for Cards</h3>
+                    <p class="muted">The host has not assigned bingo cards to you yet. Stay on this page — your cards will appear here automatically as soon as they are assigned.</p>
+                </div>
+
+                <!-- Active Card(s) Container -->
+                <div id="cards-stage" class="cards-stage hidden"></div>
+            </section>
+
+            <!-- Collapsible Lobby Roster -->
+            <details id="roster-panel" class="panel roster-details">
+                <summary class="roster-summary">
+                    <span class="roster-summary-title">Players in Lobby</span>
+                    <span id="roster-count" class="mono muted">0 registered</span>
+                </summary>
+                <ul id="roster-list" class="roster-list" aria-live="polite"></ul>
+            </details>
+        </div>
+
+        <footer class="footer">
+            <span>Hosted locally on Android &bull; Offline Local Network</span>
+        </footer>
+    </main>
+
+    <!-- Full-Size Card Zoom Modal (Tap any card in 2x2/2x3 grid to inspect or daub larger) -->
+    <div id="card-zoom-modal" class="zoom-modal hidden" role="dialog" aria-modal="true" aria-labelledby="zoom-modal-title">
+        <div id="card-zoom-backdrop" class="zoom-backdrop"></div>
+        <div class="zoom-dialog">
+            <div class="zoom-dialog-header">
+                <h2 id="zoom-modal-title" class="section-title">Card Focus</h2>
+                <button id="card-zoom-close" type="button" class="btn-secondary btn-zoom-close" aria-label="Close card zoom">Close</button>
+            </div>
+            <div id="card-zoom-body" class="zoom-dialog-body"></div>
+        </div>
+    </div>
+
+    <script src="/assets/app.js"></script>
+</body>
+</html>
