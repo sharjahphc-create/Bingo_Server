@@ -9,6 +9,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 import com.example.data.local.dao.AuditLogDao
 import com.example.data.local.dao.BingoCardDao
 import com.example.data.local.dao.CalledNumberDao
+import com.example.data.local.dao.DisplayDao
 import com.example.data.local.dao.GameDao
 import com.example.data.local.dao.GamePatternDao
 import com.example.data.local.dao.PlayerDao
@@ -19,6 +20,9 @@ import com.example.data.local.dao.WinningPatternDao
 import com.example.data.local.entity.AuditLogEntity
 import com.example.data.local.entity.BingoCardEntity
 import com.example.data.local.entity.CalledNumberEntity
+import com.example.data.local.entity.DisplayDeviceEntity
+import com.example.data.local.entity.DisplayLayoutEntity
+import com.example.data.local.entity.DisplaySettingsEntity
 import com.example.data.local.entity.GameEntity
 import com.example.data.local.entity.GamePatternEntity
 import com.example.data.local.entity.PlayerEntity
@@ -42,9 +46,12 @@ import com.example.data.local.entity.WinningPatternEntity
         CalledNumberEntity::class,
         WinningPatternEntity::class,
         GamePatternEntity::class,
-        WinnerRecordEntity::class
+        WinnerRecordEntity::class,
+        DisplayLayoutEntity::class,
+        DisplayDeviceEntity::class,
+        DisplaySettingsEntity::class
     ],
-    version = 3,
+    version = 4,
     exportSchema = false
 )
 abstract class BingoServerDatabase : RoomDatabase() {
@@ -58,6 +65,7 @@ abstract class BingoServerDatabase : RoomDatabase() {
     abstract fun winningPatternDao(): WinningPatternDao
     abstract fun gamePatternDao(): GamePatternDao
     abstract fun winnerRecordDao(): WinnerRecordDao
+    abstract fun displayDao(): DisplayDao
 
     companion object {
         const val DATABASE_NAME = "bingo_server.db"
@@ -191,7 +199,81 @@ abstract class BingoServerDatabase : RoomDatabase() {
             }
         }
 
-        val ALL_MIGRATIONS: Array<Migration> = arrayOf(MIGRATION_1_2, MIGRATION_2_3)
+        /**
+         * Selective Display Migration (v3 -> v4):
+         * Adds display_layouts, display_devices, and display_settings tables for persistent
+         * multi-TV selective display modes and custom combined layouts.
+         */
+        val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `display_layouts` (
+                        `layoutId` TEXT NOT NULL,
+                        `layoutName` TEXT NOT NULL,
+                        `templateKey` TEXT NOT NULL,
+                        `layoutType` TEXT NOT NULL,
+                        `isBuiltIn` INTEGER NOT NULL,
+                        `configJson` TEXT NOT NULL,
+                        `createdAt` INTEGER NOT NULL,
+                        `updatedAt` INTEGER NOT NULL,
+                        PRIMARY KEY(`layoutId`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_display_layouts_templateKey` ON `display_layouts` (`templateKey`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_display_layouts_isBuiltIn` ON `display_layouts` (`isBuiltIn`)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `display_devices` (
+                        `displayId` TEXT NOT NULL,
+                        `deviceName` TEXT NOT NULL,
+                        `deviceType` TEXT NOT NULL,
+                        `connectionType` TEXT NOT NULL,
+                        `connectionStatus` TEXT NOT NULL,
+                        `selectedMode` TEXT NOT NULL,
+                        `assignedLayoutId` TEXT,
+                        `clientIp` TEXT,
+                        `sessionTokenHash` TEXT NOT NULL,
+                        `createdAt` INTEGER NOT NULL,
+                        `lastConnectedAt` INTEGER NOT NULL,
+                        `lastHeartbeatAt` INTEGER NOT NULL,
+                        PRIMARY KEY(`displayId`),
+                        FOREIGN KEY(`assignedLayoutId`) REFERENCES `display_layouts`(`layoutId`) ON UPDATE NO ACTION ON DELETE SET NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_display_devices_assignedLayoutId` ON `display_devices` (`assignedLayoutId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_display_devices_connectionStatus` ON `display_devices` (`connectionStatus`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_display_devices_lastHeartbeatAt` ON `display_devices` (`lastHeartbeatAt`)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `display_settings` (
+                        `displayId` TEXT NOT NULL,
+                        `soundEffectsEnabled` INTEGER NOT NULL,
+                        `voiceAnnouncementsEnabled` INTEGER NOT NULL,
+                        `backgroundMusicEnabled` INTEGER NOT NULL,
+                        `volumeLevel` REAL NOT NULL,
+                        `globeAnimationEnabled` INTEGER NOT NULL,
+                        `animationDurationMs` INTEGER NOT NULL,
+                        `nearWinAnimationsEnabled` INTEGER NOT NULL,
+                        `winnerConfettiEnabled` INTEGER NOT NULL,
+                        `recentNumbersCount` INTEGER NOT NULL,
+                        `maxNearWinEntriesShown` INTEGER NOT NULL,
+                        `maxRemainingThreshold` INTEGER NOT NULL,
+                        `lowPerformanceMode` INTEGER NOT NULL,
+                        `updatedAt` INTEGER NOT NULL,
+                        PRIMARY KEY(`displayId`),
+                        FOREIGN KEY(`displayId`) REFERENCES `display_devices`(`displayId`) ON UPDATE NO ACTION ON DELETE CASCADE
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
+        val ALL_MIGRATIONS: Array<Migration> = arrayOf(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
 
         fun create(context: Context): BingoServerDatabase =
             Room.databaseBuilder(

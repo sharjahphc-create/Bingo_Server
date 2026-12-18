@@ -21,6 +21,14 @@
   };
 
   const state = {
+    displayId: null,
+    displayToken: null,
+    deviceName: null,
+    selectedMode: "FULL_BINGO_SCREEN",
+    assignedLayoutId: null,
+    activeLayout: null,
+    recentNumbersCount: 10,
+    revokedByHost: false,
     gameId: null,
     serverName: "Local Bingo Host",
     gameCode: "------",
@@ -51,6 +59,7 @@
 
   let ws = null;
   let reconnectTimer = null;
+  let heartbeatTimer = null;
   let reconnectAttempt = 0;
 
   // Animation & celebration timers
@@ -84,10 +93,29 @@
 
   const el = {
     mainGrid: document.getElementById("tv-main-grid"),
+    customGrid: document.getElementById("tv-custom-grid"),
+    stageRow: document.getElementById("tv-stage-row"),
+    globePanel: document.getElementById("tv-globe-panel"),
+    revealPanel: document.getElementById("tv-reveal-panel"),
+    trackerColumn: document.getElementById("tv-tracker-column"),
+    bottomArea: document.getElementById("tv-bottom-area"),
+    boardPanel: document.getElementById("tv-board-panel"),
+    boardStatusHead: document.getElementById("tv-board-status-head"),
+    boardLatestPill: document.getElementById("tv-board-latest-pill"),
+    boardProgressPill: document.getElementById("tv-board-progress-pill"),
+    statsPanel: document.getElementById("tv-stats-panel"),
+    statsProgressPct: document.getElementById("tv-stats-progress-pct"),
+    statsProgress: document.getElementById("tv-stats-progress"),
+    statsProgressFill: document.getElementById("tv-stats-progress-fill"),
+    statsPlayers: document.getElementById("tv-stats-players"),
+    statsCards: document.getElementById("tv-stats-cards"),
+    statsCode: document.getElementById("tv-stats-code"),
     serverName: document.getElementById("tv-server-name"),
+    showtimeBadge: document.querySelector(".tv-showtime-badge"),
     formatPill: document.getElementById("tv-format-pill"),
     statusPill: document.getElementById("tv-status-pill"),
     modePill: document.getElementById("tv-mode-pill"),
+    displayNamePill: document.getElementById("tv-display-name-pill"),
     gameTitle: document.getElementById("tv-game-title"),
     patternsStrip: document.getElementById("tv-patterns-strip"),
     joinUrl: document.getElementById("tv-join-url"),
@@ -95,16 +123,19 @@
     previewPill: document.getElementById("tv-preview-pill"),
     machineStatus: document.getElementById("tv-machine-status"),
     machineCanvas: document.getElementById("tv-machine-canvas"),
+    showtimeCardLabel: document.getElementById("tv-showtime-card-label"),
     chuteBall: document.getElementById("tv-chute-ball"),
     spotlightAura: document.getElementById("tv-spotlight-aura"),
     currentBall: document.getElementById("tv-current-ball"),
     callAnnouncement: document.getElementById("tv-call-announcement"),
+    inlineRecentCalls: document.getElementById("tv-inline-recent-calls"),
     pedestalLabel: document.getElementById("tv-pedestal-label"),
     sequenceFill: document.getElementById("tv-sequence-fill"),
     calledCount: document.getElementById("tv-called-count"),
     remainingCount: document.getElementById("tv-remaining-count"),
     formatMetric: document.getElementById("tv-format-metric"),
     recentCard: document.getElementById("tv-recent-card"),
+    recentProgressPill: document.getElementById("tv-recent-progress-pill"),
     lastCallOrder: document.getElementById("tv-last-call-order"),
     recentCalls: document.getElementById("tv-recent-calls"),
     boardLegend: document.getElementById("tv-board-legend"),
@@ -115,6 +146,7 @@
     oneAwayDetail: document.getElementById("tv-one-away-detail"),
     nearBadge: document.getElementById("tv-near-bingo-badge"),
     winnersCard: document.getElementById("tv-winners-card"),
+    winnersSubtitle: document.getElementById("tv-winners-subtitle"),
     winnersCount: document.getElementById("tv-winners-count"),
     winnersList: document.getElementById("tv-winners-list"),
     confettiCanvas: document.getElementById("tv-confetti-canvas"),
@@ -122,6 +154,9 @@
     celebrationSubtitle: document.getElementById("tv-celebration-subtitle"),
     celebrationWinners: document.getElementById("tv-celebration-winners"),
     celebrationCloseBtn: document.getElementById("tv-celebration-close-btn"),
+    revokedOverlay: document.getElementById("tv-revoked-overlay"),
+    revokedReason: document.getElementById("tv-revoked-reason"),
+    reconnectBtn: document.getElementById("tv-reconnect-btn"),
     playersMetric: document.getElementById("tv-players-metric"),
     cardsMetric: document.getElementById("tv-cards-metric"),
     audioHint: document.getElementById("tv-audio-hint"),
@@ -129,6 +164,28 @@
     musicBtn: document.getElementById("tv-music-btn"),
     soundBtn: document.getElementById("tv-sound-btn"),
     fullscreenBtn: document.getElementById("tv-fullscreen-btn")
+  };
+
+  const MODE_LABELS = {
+    BINGO_SHOWTIME: "Showtime",
+    BINGO_LIVE: "Bingo Live",
+    BINGO_NUMBER_BOARD: "Board",
+    NUMBERS_NEEDED_TO_WIN: "Tracker",
+    WINNER_DISPLAY: "Winners",
+    RECENT_NUMBERS: "Recent",
+    CURRENT_NUMBER_ONLY: "Current Ball",
+    FULL_BINGO_SCREEN: "Full Screen",
+    CUSTOM: "Custom"
+  };
+
+  const MODULAR_PANELS = {
+    SHOWTIME_GLOBE: el.globePanel,
+    CURRENT_NUMBER: el.revealPanel,
+    NUMBER_BOARD: el.boardPanel,
+    RECENT_CALLS: el.recentCard,
+    NUMBERS_NEEDED_TO_WIN: el.trackerPanel,
+    WINNER_NOTIFICATIONS: el.winnersCard,
+    GAME_STATS: el.statsPanel
   };
 
   function clearChildren(node) {
@@ -154,15 +211,57 @@
     return "SHOWTIME";
   }
 
+  function effectiveSelectiveMode() {
+    const raw = (state.selectedMode || "FULL_BINGO_SCREEN").toUpperCase();
+    if (MODE_LABELS[raw]) return raw;
+    return "FULL_BINGO_SCREEN";
+  }
+
+  function customComponentConfig(componentType) {
+    const cfg = state.activeLayout && state.activeLayout.config;
+    if (!cfg || !Array.isArray(cfg.components)) return null;
+    for (let i = 0; i < cfg.components.length; i += 1) {
+      const c = cfg.components[i];
+      if (c && c.componentType === componentType && c.enabled) {
+        return c;
+      }
+    }
+    return null;
+  }
+
+  function hasCustomComponent(componentType) {
+    return Boolean(customComponentConfig(componentType));
+  }
+
+  function isGlobeVisible() {
+    const sel = effectiveSelectiveMode();
+    const animEnabled = Boolean(state.displaySettings.globeAnimationEnabled);
+    if (!animEnabled) return false;
+    if (sel === "BINGO_SHOWTIME" || sel === "BINGO_LIVE") return true;
+    if (sel === "FULL_BINGO_SCREEN") return effectiveMode() !== "CLASSIC";
+    if (sel === "CUSTOM") return hasCustomComponent("SHOWTIME_GLOBE");
+    return false;
+  }
+
   function isGlobeActive() {
     if (prefersReducedMotion()) return false;
-    if (effectiveMode() === "CLASSIC") return false;
-    return Boolean(state.displaySettings.globeAnimationEnabled);
+    return isGlobeVisible();
+  }
+
+  function isCelebrationVisibleInCurrentMode() {
+    const sel = effectiveSelectiveMode();
+    if (sel === "BINGO_SHOWTIME" || sel === "BINGO_LIVE" || sel === "WINNER_DISPLAY" || sel === "FULL_BINGO_SCREEN") {
+      return true;
+    }
+    if (sel === "CUSTOM") {
+      return hasCustomComponent("WINNER_NOTIFICATIONS") || hasCustomComponent("SHOWTIME_GLOBE");
+    }
+    return false;
   }
 
   function isSfxEnabled() {
     if (state.localAudioMuted) return false;
-    if (effectiveMode() === "CLASSIC") return false;
+    if (effectiveMode() === "CLASSIC" && effectiveSelectiveMode() === "FULL_BINGO_SCREEN") return false;
     return Boolean(state.displaySettings.soundEffectsEnabled);
   }
 
@@ -474,7 +573,8 @@
 
   function launchTvConfetti() {
     if (!el.confettiCanvas || prefersReducedMotion()) return;
-    if (effectiveMode() !== "SHOWTIME" || !state.displaySettings.winnerConfettiEnabled) return;
+    if (!isCelebrationVisibleInCurrentMode() || !state.displaySettings.winnerConfettiEnabled) return;
+    if (effectiveMode() !== "SHOWTIME" && effectiveSelectiveMode() !== "WINNER_DISPLAY") return;
 
     const canvas = el.confettiCanvas;
     const ctx = canvas.getContext("2d");
@@ -557,32 +657,46 @@
 
   // --- 3D Glass Bingo Roulette Globe (HTML5 Canvas) ---
 
-  const GLOBE_SIZE = 320;
+  const GLOBE_SIZE = 460;
   const COLORS_75 = ["#2563eb", "#e11d48", "#059669", "#eab308", "#7c3aed"];
   const LETTERS_75 = ["B", "I", "N", "G", "O"];
   const COLORS_90 = ["#0284c7", "#0d9488", "#d97706", "#be123c", "#4f46e5"];
 
+  const GLOBE_BALLS_75 = [
+    "B3", "I19", "N35", "G47", "O64",
+    "B7", "I23", "N40", "G52", "O69",
+    "B11", "I28", "N44", "G57", "O72",
+    "B14", "I17", "N32", "G59", "O62"
+  ];
+  const GLOBE_BALLS_90 = [
+    "4", "22", "41", "63", "80",
+    "9", "27", "46", "68", "84",
+    "14", "31", "52", "71", "88",
+    "18", "35", "57", "76", "90"
+  ];
+
   const globeBalls = [];
-  for (let i = 0; i < 24; i += 1) {
-    const angle = (i / 24) * Math.PI * 2;
-    const dist = 24 + (i % 4) * 23;
+  for (let i = 0; i < 18; i += 1) {
+    const ring = i < 5 ? 1 : i < 11 ? 2 : 3;
+    const angle = (i / 18) * Math.PI * 2 + ring * 0.72;
+    const dist = ring === 1 ? 50 : ring === 2 ? 106 : 154;
     globeBalls.push({
       x: GLOBE_SIZE / 2 + Math.cos(angle) * dist,
       y: GLOBE_SIZE / 2 + Math.sin(angle) * dist,
       z: Math.sin(i * 0.9),
-      vx: Math.cos(angle + 1.1) * (1.7 + (i % 3) * 0.55),
-      vy: Math.sin(angle + 1.1) * (1.7 + (i % 3) * 0.55),
-      r: 13 + (i % 3) * 1.4,
+      vx: Math.cos(angle + 1.35) * (1.8 + (i % 3) * 0.55),
+      vy: Math.sin(angle + 1.35) * (1.8 + (i % 3) * 0.55),
+      r: 23.8 + (i % 3) * 1.6,
       slot: i,
       spin: Math.random() * Math.PI * 2
     });
   }
 
   const airStreaks = [];
-  for (let i = 0; i < 12; i += 1) {
+  for (let i = 0; i < 14; i += 1) {
     airStreaks.push({
-      xOffset: (i - 5.5) * 14,
-      phase: (i * 0.13) % 1
+      xOffset: (i - 6.5) * 20,
+      phase: (i * 0.11) % 1
     });
   }
 
@@ -606,12 +720,8 @@
   }
 
   function ballTextForGlobe(slot, format) {
-    if (format === "BALL_90") {
-      return String(((slot * 3 + 7) % 90) + 1);
-    }
-    const band = slot % 5;
-    const num = band * 15 + ((slot * 2) % 15) + 1;
-    return LETTERS_75[band] + num;
+    const idx = ((slot % 20) + 20) % 20;
+    return format === "BALL_90" ? GLOBE_BALLS_90[idx] : GLOBE_BALLS_75[idx];
   }
 
   function ballColorForGlobe(slot, format) {
@@ -648,40 +758,40 @@
   function drawGlossyBall(ctx, x, y, r, color, label, is90) {
     // Soft drop shadow inside globe
     ctx.beginPath();
-    ctx.arc(x + 1.5, y + 2.2, r, 0, Math.PI * 2);
-    ctx.fillStyle = "rgba(0, 0, 0, 0.28)";
+    ctx.arc(x + 2, y + 3, r, 0, Math.PI * 2);
+    ctx.fillStyle = "rgba(0, 0, 0, 0.34)";
     ctx.fill();
 
     // 3D radial shell
     const grad = ctx.createRadialGradient(x - r * 0.34, y - r * 0.34, r * 0.14, x, y, r);
     grad.addColorStop(0, "#ffffff");
     grad.addColorStop(0.28, color);
-    grad.addColorStop(1, "#091015");
+    grad.addColorStop(1, "#070c10");
     ctx.beginPath();
     ctx.arc(x, y, r, 0, Math.PI * 2);
     ctx.fillStyle = grad;
     ctx.fill();
 
     if (is90) {
-      ctx.lineWidth = 1.4;
+      ctx.lineWidth = 1.8;
       ctx.strokeStyle = "#fde68a";
       ctx.stroke();
     }
 
-    // Crisp center number disc
+    // Crisp wide white inner label disc
     ctx.beginPath();
-    ctx.arc(x, y, r * 0.56, 0, Math.PI * 2);
+    ctx.arc(x, y, r * 0.65, 0, Math.PI * 2);
     ctx.fillStyle = "#f8fafc";
     ctx.fill();
 
     // Specular highlight
     ctx.beginPath();
-    ctx.arc(x - r * 0.28, y - r * 0.3, r * 0.22, 0, Math.PI * 2);
-    ctx.fillStyle = "rgba(255, 255, 255, 0.55)";
+    ctx.arc(x - r * 0.28, y - r * 0.32, r * 0.2, 0, Math.PI * 2);
+    ctx.fillStyle = "rgba(255, 255, 255, 0.58)";
     ctx.fill();
 
-    ctx.fillStyle = "#0f172a";
-    ctx.font = "800 " + Math.max(8, Math.round(r * 0.6)) + "px monospace";
+    ctx.fillStyle = "#0b1116";
+    ctx.font = "900 " + Math.max(11, Math.round(r * 0.56)) + "px monospace";
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
     ctx.fillText(label, x, y + 0.5);
@@ -709,7 +819,7 @@
     const h = GLOBE_SIZE;
     const cx = w / 2;
     const cy = h / 2;
-    const drumRadius = w * 0.42;
+    const drumRadius = w * 0.435;
 
     const phase = activeSequence.active ? activeSequence.phase : "READY";
     const isMixing = phase === "MIXING" || phase === "EXTRACTING";
@@ -719,23 +829,23 @@
     const ballCount = lowPerf ? 12 : globeBalls.length;
 
     if (advancePhysics && !reduced && isGlobeActive()) {
-      const spinSpeed = isMixing ? 5.6 : isLive ? 1.8 : 0.85;
+      const spinSpeed = isMixing ? 5.6 : isLive ? 1.85 : 0.9;
       cageAngle += spinSpeed * dt;
 
-      const airJet = isMixing ? 15.5 : isLive ? 7.6 : 4.8;
-      const gravity = isMixing ? 3.1 : 3.4;
-      const swirl = isMixing ? 34.0 : isLive ? 11.5 : 6.8;
-      const maxSpeed = isMixing ? 8.8 : isLive ? 4.3 : 2.8;
+      const airJet = isMixing ? 14.5 : isLive ? 8.2 : 6.2;
+      const gravity = isMixing ? 8.2 : 7.8;
+      const swirl = isMixing ? 32.0 : isLive ? 14.0 : 9.2;
+      const maxSpeed = isMixing ? 9.2 : isLive ? 4.4 : 2.8;
 
       for (let i = 0; i < ballCount; i += 1) {
         const b = globeBalls[i];
-        b.vy += gravity * dt * 7;
+        b.vy += gravity * dt * 10;
         const dxCenter = b.x - cx;
-        if (Math.abs(dxCenter) < drumRadius * 0.6 && b.y > cy - drumRadius * 0.35) {
+        if (Math.abs(dxCenter) < drumRadius * 0.52 && b.y > cy + drumRadius * 0.08) {
           b.vy -= airJet * dt * 18;
-          b.vx += (Math.random() - 0.5) * airJet * dt * 11;
+          b.vx += (Math.random() - 0.5) * airJet * dt * 10;
         }
-        const distFromCenter = Math.max(12, Math.hypot(b.x - cx, b.y - cy));
+        const distFromCenter = Math.max(18, Math.hypot(b.x - cx, b.y - cy));
         const tx = -(b.y - cy) / distFromCenter;
         const ty = (b.x - cx) / distFromCenter;
         b.vx += tx * dt * swirl;
@@ -746,8 +856,8 @@
         if (spd > maxSpeed) {
           b.vx = (b.vx / spd) * maxSpeed;
           b.vy = (b.vy / spd) * maxSpeed;
-        } else if (spd < 0.75) {
-          b.vy -= 0.4;
+        } else if (spd < 0.85) {
+          b.vy -= 0.5;
         }
 
         b.x += b.vx * dt * 60;
@@ -756,15 +866,37 @@
         const dx = b.x - cx;
         const dy = b.y - cy;
         const dist = Math.hypot(dx, dy);
-        const limit = drumRadius - b.r - 4;
+        const limit = drumRadius - b.r - 5;
         if (dist > limit && dist > 0) {
           const nx = dx / dist;
           const ny = dy / dist;
           b.x = cx + nx * limit;
           b.y = cy + ny * limit;
           const dot = b.vx * nx + b.vy * ny;
-          b.vx = (b.vx - 2 * dot * nx) * 0.93;
-          b.vy = (b.vy - 2 * dot * ny) * 0.93;
+          b.vx = (b.vx - 2 * dot * nx) * 0.92;
+          b.vy = (b.vy - 2 * dot * ny) * 0.92;
+        }
+      }
+
+      // Soft pairwise separation so balls fill the chamber cleanly without clumping
+      for (let i = 0; i < ballCount; i += 1) {
+        const a = globeBalls[i];
+        for (let j = i + 1; j < ballCount; j += 1) {
+          const b = globeBalls[j];
+          const dx = b.x - a.x;
+          const dy = b.y - a.y;
+          const minDist = a.r + b.r + 3;
+          const d2 = dx * dx + dy * dy;
+          if (d2 > 0.001 && d2 < minDist * minDist) {
+            const d = Math.sqrt(d2);
+            const overlap = (minDist - d) * 0.5;
+            const nx = dx / d;
+            const ny = dy / d;
+            a.x -= nx * overlap;
+            a.y -= ny * overlap;
+            b.x += nx * overlap;
+            b.y += ny * overlap;
+          }
         }
       }
     }
@@ -775,14 +907,14 @@
     // Outer chrome/gold frame ring
     ctx.save();
     ctx.beginPath();
-    ctx.arc(cx, cy, drumRadius + 9, 0, Math.PI * 2);
+    ctx.arc(cx, cy, drumRadius + 11, 0, Math.PI * 2);
     const rimGrad = ctx.createLinearGradient(cx - drumRadius, cy - drumRadius, cx + drumRadius, cy + drumRadius);
-    rimGrad.addColorStop(0, isMixing ? "#fde68a" : "#64748b");
+    rimGrad.addColorStop(0, isMixing ? "#fde68a" : "#78909c");
     rimGrad.addColorStop(0.5, isMixing ? "#d97706" : "#1e293b");
-    rimGrad.addColorStop(1, isMixing ? "#fde68a" : "#475569");
-    ctx.fillStyle = "#0e171d";
+    rimGrad.addColorStop(1, isMixing ? "#fde68a" : "#546e7a");
+    ctx.fillStyle = "#0b1318";
     ctx.fill();
-    ctx.lineWidth = isMixing ? 5 : 4;
+    ctx.lineWidth = isMixing ? 6 : 5;
     ctx.strokeStyle = rimGrad;
     ctx.stroke();
     ctx.restore();
@@ -794,9 +926,9 @@
     ctx.clip();
 
     // Deep studio glass interior
-    const interior = ctx.createRadialGradient(cx - 38, cy - 42, 16, cx, cy, drumRadius);
-    interior.addColorStop(0, "#243b49");
-    interior.addColorStop(0.68, "#101c23");
+    const interior = ctx.createRadialGradient(cx - 56, cy - 60, 22, cx, cy, drumRadius);
+    interior.addColorStop(0, "#294352");
+    interior.addColorStop(0.65, "#111f28");
     interior.addColorStop(1, "#070d11");
     ctx.fillStyle = interior;
     ctx.fillRect(cx - drumRadius, cy - drumRadius, drumRadius * 2, drumRadius * 2);
@@ -805,9 +937,9 @@
     ctx.save();
     ctx.translate(cx, cy);
     ctx.strokeStyle = "rgba(186, 230, 253, 0.16)";
-    ctx.lineWidth = 1.6;
+    ctx.lineWidth = 2;
     for (let m = 0; m < 3; m += 1) {
-      const rx = Math.max(8, Math.abs(Math.cos(cageAngle + m * 1.05)) * drumRadius);
+      const rx = Math.max(12, Math.abs(Math.cos(cageAngle + m * 1.05)) * drumRadius);
       ctx.beginPath();
       ctx.ellipse(0, 0, rx, drumRadius, 0, 0, Math.PI * 2);
       ctx.stroke();
@@ -818,8 +950,8 @@
     if (!lowPerf) {
       const jetSpeed = isMixing ? 2.2 : isLive ? 1.1 : 0.65;
       ctx.save();
-      ctx.strokeStyle = isMixing ? "rgba(253, 230, 138, 0.25)" : "rgba(167, 243, 208, 0.12)";
-      ctx.lineWidth = 1.5;
+      ctx.strokeStyle = isMixing ? "rgba(253, 230, 138, 0.28)" : "rgba(167, 243, 208, 0.14)";
+      ctx.lineWidth = 1.8;
       for (let s = 0; s < airStreaks.length; s += 1) {
         const streak = airStreaks[s];
         if (advancePhysics) streak.phase = (streak.phase + dt * jetSpeed) % 1;
@@ -827,11 +959,22 @@
         const sx = cx + streak.xOffset * (0.72 + streak.phase * 0.4);
         ctx.beginPath();
         ctx.moveTo(sx, sy);
-        ctx.lineTo(sx, sy - 20);
+        ctx.lineTo(sx, sy - 26);
         ctx.stroke();
       }
       ctx.restore();
     }
+
+    // Extraction chute rail inside chamber (right-hand exit path)
+    ctx.save();
+    ctx.beginPath();
+    ctx.moveTo(cx + drumRadius * 0.08, cy + drumRadius * 0.72);
+    ctx.lineTo(cx + drumRadius * 0.88, cy - drumRadius * 0.16);
+    ctx.lineWidth = 40;
+    ctx.lineCap = "round";
+    ctx.strokeStyle = isMixing ? "rgba(245, 158, 11, 0.12)" : "rgba(148, 163, 184, 0.08)";
+    ctx.stroke();
+    ctx.restore();
 
     // Draw balls sorted by depth
     const sorted = globeBalls.slice(0, ballCount).sort(function (a, b) {
@@ -850,23 +993,23 @@
       );
     }
 
-    // Rising extracted ball inside central chute tube during EXTRACTING phase
+    // Rising extracted ball inside extraction path during EXTRACTING phase
     if (activeSequence.active && activeSequence.phase === "EXTRACTING" && activeSequence.pendingNumber !== null) {
       const p = clamp(activeSequence.extractProgress, 0, 1);
-      const exX = cx + p * (drumRadius * 0.62);
-      const exY = cy + (1 - p) * (drumRadius * 0.55) - p * (drumRadius * 0.12);
-      const exR = 17 + p * 6;
+      const exX = cx + drumRadius * (0.08 + p * 0.78);
+      const exY = cy + drumRadius * (0.72 - p * 0.88);
+      const exR = 24 + p * 8;
       const exColor = colorForNumber(activeSequence.pendingNumber, state.bingoFormat);
       const exText = activeSequence.pendingLabel || formatLabelFor(activeSequence.pendingNumber, state.bingoFormat);
       drawGlossyBall(ctx, exX, exY, exR, exColor, exText, is90);
     }
 
-    // Front rotating agitator arms + hub
+    // Front rotating agitator arms + brass/steel hub
     ctx.save();
     ctx.translate(cx, cy);
     ctx.rotate(cageAngle);
     ctx.strokeStyle = "rgba(226, 232, 240, 0.28)";
-    ctx.lineWidth = 2.8;
+    ctx.lineWidth = 3.2;
     for (let aIdx = 0; aIdx < 4; aIdx += 1) {
       const ang = (aIdx * Math.PI * 2) / 4;
       ctx.beginPath();
@@ -875,10 +1018,10 @@
       ctx.stroke();
     }
     ctx.beginPath();
-    ctx.arc(0, 0, 13, 0, Math.PI * 2);
+    ctx.arc(0, 0, 16, 0, Math.PI * 2);
     ctx.fillStyle = "#64748b";
     ctx.fill();
-    ctx.lineWidth = 2;
+    ctx.lineWidth = 2.5;
     ctx.strokeStyle = "#cbd5e1";
     ctx.stroke();
     ctx.restore();
@@ -888,19 +1031,19 @@
     ctx.ellipse(
       cx - drumRadius * 0.28,
       cy - drumRadius * 0.36,
-      drumRadius * 0.45,
-      drumRadius * 0.2,
+      drumRadius * 0.46,
+      drumRadius * 0.21,
       -0.48,
       0,
       Math.PI * 2
     );
-    ctx.fillStyle = "rgba(255, 255, 255, 0.12)";
+    ctx.fillStyle = "rgba(255, 255, 255, 0.14)";
     ctx.fill();
 
     ctx.beginPath();
     ctx.arc(cx, cy, drumRadius - 2, 0, Math.PI * 2);
-    ctx.lineWidth = 3;
-    ctx.strokeStyle = "rgba(255, 255, 255, 0.14)";
+    ctx.lineWidth = 3.5;
+    ctx.strokeStyle = "rgba(255, 255, 255, 0.16)";
     ctx.stroke();
 
     ctx.restore();
@@ -1183,6 +1326,26 @@
     }, revealHoldEndMs));
   }
 
+  function applyPerDisplaySettingsPayload(rawPer) {
+    if (!rawPer || typeof rawPer !== "object") return;
+    if (typeof rawPer.recentNumbersCount === "number") {
+      state.recentNumbersCount = clamp(rawPer.recentNumbersCount, 3, 20);
+    }
+    applyDisplaySettings({
+      soundEffectsEnabled: rawPer.soundEffectsEnabled,
+      voiceAnnouncementsEnabled: rawPer.voiceAnnouncementsEnabled,
+      backgroundMusicEnabled: rawPer.backgroundMusicEnabled,
+      volumeLevel: rawPer.volumeLevel,
+      globeAnimationEnabled: rawPer.globeAnimationEnabled,
+      animationDurationMs: rawPer.animationDurationMs,
+      nearWinAnimationsEnabled: rawPer.nearWinAnimationsEnabled,
+      winnerConfettiEnabled: rawPer.winnerConfettiEnabled,
+      maxNearWinEntriesShown: rawPer.maxNearWinEntriesShown,
+      maxRemainingThreshold: rawPer.maxRemainingThreshold,
+      lowPerformanceMode: rawPer.lowPerformanceMode
+    });
+  }
+
   function applyDisplaySettings(raw) {
     if (!raw || typeof raw !== "object") return;
     state.displaySettings = Object.assign({}, DEFAULT_SETTINGS, state.displaySettings, raw);
@@ -1220,8 +1383,17 @@
       state.nearBingoCount = 0;
     }
 
+    if (data.displayId) state.displayId = data.displayId;
+    if (data.deviceName) state.deviceName = data.deviceName;
+    if (data.selectedMode) state.selectedMode = String(data.selectedMode).toUpperCase();
+    if ("assignedLayoutId" in data) state.assignedLayoutId = data.assignedLayoutId || null;
+    if ("activeLayout" in data) state.activeLayout = data.activeLayout || null;
+
     if (data.displaySettings) {
       applyDisplaySettings(data.displaySettings);
+    }
+    if (data.perDisplaySettings) {
+      applyPerDisplaySettingsPayload(data.perDisplaySettings);
     }
     if (data.serverName) state.serverName = data.serverName;
     if (data.gameCode) state.gameCode = data.gameCode;
@@ -1265,30 +1437,197 @@
     ensureGlobeLoopRunning();
   }
 
-  // --- Rendering ---
+  // --- Modular Panel Layout & Selective Display Visibility ---
+
+  function restorePanelsToStandardHome() {
+    if (el.stageRow && el.globePanel && el.revealPanel && el.trackerColumn) {
+      if (el.globePanel.parentNode !== el.stageRow) el.stageRow.appendChild(el.globePanel);
+      if (el.revealPanel.parentNode !== el.stageRow) el.stageRow.appendChild(el.revealPanel);
+      if (el.trackerColumn.parentNode !== el.stageRow) el.stageRow.appendChild(el.trackerColumn);
+    }
+    if (el.trackerColumn && el.trackerPanel && el.winnersCard) {
+      if (el.trackerPanel.parentNode !== el.trackerColumn) el.trackerColumn.appendChild(el.trackerPanel);
+      if (el.winnersCard.parentNode !== el.trackerColumn) el.trackerColumn.appendChild(el.winnersCard);
+    }
+    if (el.bottomArea && el.recentCard && el.boardPanel) {
+      if (el.recentCard.parentNode !== el.bottomArea) el.bottomArea.appendChild(el.recentCard);
+      if (el.boardPanel.parentNode !== el.bottomArea) el.bottomArea.appendChild(el.boardPanel);
+    }
+    if (el.mainGrid && el.statsPanel && el.statsPanel.parentNode !== el.mainGrid) {
+      el.mainGrid.appendChild(el.statsPanel);
+    }
+    Object.keys(MODULAR_PANELS).forEach(function (key) {
+      const panel = MODULAR_PANELS[key];
+      if (panel) {
+        panel.classList.remove("tv-comp-span-1", "tv-comp-span-2", "tv-comp-size-compact", "tv-comp-size-standard", "tv-comp-size-featured");
+      }
+    });
+  }
+
+  function applySelectiveBodyClass(selMode) {
+    const known = Object.keys(MODE_LABELS);
+    for (let i = 0; i < known.length; i += 1) {
+      document.body.classList.remove("tv-sel-" + known[i].toLowerCase());
+    }
+    document.body.classList.add("tv-sel-" + selMode.toLowerCase());
+  }
 
   function renderLayoutVisibility() {
-    const mode = effectiveMode();
+    const sel = effectiveSelectiveMode();
+    applySelectiveBodyClass(sel);
+
     if (el.modePill) {
-      el.modePill.textContent = mode.charAt(0) + mode.slice(1).toLowerCase();
+      if (sel === "CUSTOM" && state.activeLayout && state.activeLayout.layoutName) {
+        el.modePill.textContent = state.activeLayout.layoutName;
+      } else {
+        el.modePill.textContent = MODE_LABELS[sel] || "Full Screen";
+      }
     }
-    if (el.recentCard) {
-      el.recentCard.classList.toggle("tv-hidden", !state.displaySettings.showRecentNumbers);
+    if (el.displayNamePill) {
+      if (state.deviceName) {
+        el.displayNamePill.textContent = state.deviceName;
+        el.displayNamePill.classList.remove("tv-hidden");
+      } else {
+        el.displayNamePill.classList.add("tv-hidden");
+      }
     }
-    const showTracker = Boolean(state.displaySettings.showNumbersNeededToWin);
-    if (el.trackerPanel) {
-      el.trackerPanel.classList.toggle("tv-hidden", !showTracker);
+
+    const hasWinners = state.winners.some(function (w) {
+      return w.status === "CONFIRMED" || w.status === "DETECTED";
+    });
+
+    if (sel === "CUSTOM" && state.activeLayout && state.activeLayout.config) {
+      renderCustomLayoutVisibility(state.activeLayout.config);
+      return;
     }
+
+    restorePanelsToStandardHome();
+    if (el.customGrid) {
+      clearChildren(el.customGrid);
+      el.customGrid.classList.add("tv-hidden");
+    }
+
+    let showGlobe = false;
+    let showReveal = false;
+    let showTracker = false;
+    let showWinners = false;
+    let showRecent = false;
+    let showBoard = false;
+
+    if (sel === "BINGO_SHOWTIME") {
+      showGlobe = isGlobeVisible();
+      showReveal = true;
+    } else if (sel === "BINGO_LIVE") {
+      showGlobe = isGlobeVisible();
+      showReveal = true;
+      showTracker = true;
+      showWinners = hasWinners;
+    } else if (sel === "BINGO_NUMBER_BOARD") {
+      showRecent = true;
+      showBoard = true;
+    } else if (sel === "NUMBERS_NEEDED_TO_WIN") {
+      showTracker = true;
+      showWinners = hasWinners;
+    } else if (sel === "WINNER_DISPLAY") {
+      showWinners = true;
+    } else if (sel === "RECENT_NUMBERS") {
+      showReveal = true;
+      showRecent = true;
+    } else if (sel === "CURRENT_NUMBER_ONLY") {
+      showReveal = true;
+    } else {
+      // FULL_BINGO_SCREEN
+      showGlobe = isGlobeVisible();
+      showReveal = true;
+      showTracker = Boolean(state.displaySettings.showNumbersNeededToWin);
+      showWinners = hasWinners;
+      showRecent = Boolean(state.displaySettings.showRecentNumbers);
+      showBoard = true;
+    }
+
+    if (el.globePanel) el.globePanel.classList.toggle("tv-hidden", !showGlobe);
+    if (el.showtimeCardLabel) el.showtimeCardLabel.classList.toggle("tv-hidden", sel !== "BINGO_LIVE");
+    if (el.revealPanel) el.revealPanel.classList.toggle("tv-hidden", !showReveal);
+    if (el.inlineRecentCalls) el.inlineRecentCalls.classList.toggle("tv-hidden", sel !== "BINGO_LIVE");
+    if (el.trackerPanel) el.trackerPanel.classList.toggle("tv-hidden", !showTracker);
+    if (el.winnersCard) el.winnersCard.classList.toggle("tv-hidden", !showWinners);
+    if (el.winnersSubtitle) el.winnersSubtitle.classList.toggle("tv-hidden", sel !== "WINNER_DISPLAY");
+    if (el.recentCard) el.recentCard.classList.toggle("tv-hidden", !showRecent);
+    if (el.boardPanel) el.boardPanel.classList.toggle("tv-hidden", !showBoard);
+    if (el.statsPanel) el.statsPanel.classList.add("tv-hidden");
+
+    if (el.recentProgressPill) {
+      el.recentProgressPill.classList.toggle("tv-hidden", sel !== "BINGO_NUMBER_BOARD" && sel !== "RECENT_NUMBERS");
+    }
+    if (el.boardStatusHead) {
+      el.boardStatusHead.classList.toggle("tv-hidden", sel !== "BINGO_NUMBER_BOARD");
+    }
+
+    const showRightColumn = showTracker || showWinners;
+    const showStageRow = showGlobe || showReveal || showRightColumn;
+    const showBottomArea = showRecent || showBoard;
+
+    if (el.trackerColumn) el.trackerColumn.classList.toggle("tv-hidden", !showRightColumn);
+    if (el.stageRow) {
+      el.stageRow.classList.toggle("tv-hidden", !showStageRow);
+      el.stageRow.classList.toggle("tv-stage-no-globe", !showGlobe);
+      el.stageRow.classList.toggle("tv-stage-no-tracker", !showRightColumn);
+    }
+    if (el.bottomArea) el.bottomArea.classList.toggle("tv-hidden", !showBottomArea);
     if (el.mainGrid) {
-      const hasWinners = state.winners.some(function (w) {
-        return w.status === "CONFIRMED" || w.status === "DETECTED";
-      });
-      el.mainGrid.classList.toggle("tv-main-no-tracker", !showTracker && !hasWinners);
+      el.mainGrid.classList.toggle("tv-main-no-tracker", !showRightColumn);
     }
   }
 
+  function renderCustomLayoutVisibility(config) {
+    if (!el.customGrid) return;
+    restorePanelsToStandardHome();
+
+    if (el.stageRow) el.stageRow.classList.add("tv-hidden");
+    if (el.bottomArea) el.bottomArea.classList.add("tv-hidden");
+    if (el.boardStatusHead) el.boardStatusHead.classList.add("tv-hidden");
+    if (el.recentProgressPill) el.recentProgressPill.classList.add("tv-hidden");
+    if (el.winnersSubtitle) el.winnersSubtitle.classList.add("tv-hidden");
+
+    clearChildren(el.customGrid);
+    const layoutType = (config.layoutType || "GRID").toUpperCase();
+    const cols = clamp(Number(config.columns) || 2, 1, 3);
+    el.customGrid.className = "tv-custom-grid tv-custom-cols-" + cols + " tv-layout-" + layoutType.toLowerCase();
+
+    const enabledSet = new Set();
+    const items = Array.isArray(config.components) ? config.components.slice() : [];
+    items.sort(function (a, b) { return (a.order || 0) - (b.order || 0); });
+
+    items.forEach(function (item) {
+      if (!item || !item.enabled) return;
+      const panel = MODULAR_PANELS[item.componentType];
+      if (!panel) return;
+      if (item.componentType === "SHOWTIME_GLOBE" && !state.displaySettings.globeAnimationEnabled) {
+        return;
+      }
+      enabledSet.add(item.componentType);
+      panel.classList.remove("tv-hidden");
+      const span = clamp(Number(item.columnSpan) || 1, 1, 2);
+      const sz = (item.size || "STANDARD").toLowerCase();
+      panel.classList.add("tv-comp-span-" + span);
+      panel.classList.add("tv-comp-size-" + (sz === "compact" || sz === "featured" ? sz : "standard"));
+      el.customGrid.appendChild(panel);
+    });
+
+    Object.keys(MODULAR_PANELS).forEach(function (key) {
+      if (!enabledSet.has(key) && MODULAR_PANELS[key]) {
+        MODULAR_PANELS[key].classList.add("tv-hidden");
+      }
+    });
+    el.customGrid.classList.remove("tv-hidden");
+  }
+
   function renderHeader() {
-    el.serverName.textContent = state.serverName;
+    const isLiveMode = effectiveSelectiveMode() === "BINGO_LIVE";
+    el.serverName.textContent = isLiveMode ? "BINGO LIVE" : state.serverName;
+    if (el.showtimeBadge) {
+      el.showtimeBadge.textContent = isLiveMode ? "LIVE" : "SHOWTIME";
+    }
     el.gameTitle.textContent = state.title;
     el.formatPill.textContent = state.bingoFormat === "BALL_90" ? "90-Ball" : "75-Ball";
     el.gameCode.textContent = state.gameCode || "------";
@@ -1316,7 +1655,9 @@
       el.currentBall.classList.add("tv-pop");
     }
     if (el.callAnnouncement) {
-      if (isPreview) {
+      if (effectiveSelectiveMode() === "BINGO_LIVE") {
+        el.callAnnouncement.textContent = isPreview ? "SAMPLE PREVIEW" : "CURRENT CALL";
+      } else if (isPreview) {
         el.callAnnouncement.textContent = "Sample preview: " + (label || "--");
       } else {
         el.callAnnouncement.textContent = bandDescriptionFor(number, state.bingoFormat);
@@ -1337,6 +1678,16 @@
     if (el.lastCallOrder) {
       el.lastCallOrder.textContent = state.calledCount > 0 ? "Call #" + state.calledCount : "Ready";
     }
+    if (el.recentProgressPill) {
+      el.recentProgressPill.textContent = state.calledCount + " / " + maxNum + " CALLED";
+    }
+    if (el.boardLatestPill) {
+      el.boardLatestPill.textContent = "Latest: " + (state.displayedLabel || "--");
+    }
+    if (el.boardProgressPill) {
+      const pct = maxNum > 0 ? Math.round((state.calledCount / maxNum) * 100) : 0;
+      el.boardProgressPill.textContent = state.calledCount + " / " + maxNum + " (" + pct + "%)";
+    }
 
     clearChildren(el.recentCalls);
     const visibleCalls = activeSequence.active && !activeSequence.committedToBoard && state.calledNumbers.length > 0
@@ -1349,22 +1700,48 @@
       empty.textContent = "No numbers called yet";
       el.recentCalls.appendChild(empty);
     } else {
-      const recent = visibleCalls.slice(-8).reverse();
+      const countLimit = clamp(Number(state.recentNumbersCount) || 10, 3, 20);
+      const showCallOrder = effectiveSelectiveMode() === "RECENT_NUMBERS";
+      const recent = visibleCalls.slice(-countLimit).reverse();
       recent.forEach(function (item, idx) {
         const lbl = item.callLabel || formatLabelFor(item.number, state.bingoFormat);
         const chip = document.createElement("span");
         const colorCls = chipColorClass(lbl, state.bingoFormat);
         chip.className = "tv-recent-chip " + colorCls + (idx === 0 ? " tv-recent-chip-latest" : "");
-        chip.textContent = lbl;
+        if (showCallOrder && typeof item.callOrder === "number") {
+          const ordSpan = document.createElement("span");
+          ordSpan.className = "tv-recent-chip-order";
+          ordSpan.textContent = "#" + item.callOrder;
+          chip.appendChild(ordSpan);
+        }
+        chip.appendChild(document.createTextNode(lbl));
         el.recentCalls.appendChild(chip);
       });
+    }
+
+    if (el.inlineRecentCalls) {
+      if (visibleCalls.length === 0) {
+        el.inlineRecentCalls.textContent = "Waiting for first call";
+      } else if (visibleCalls.length === 1) {
+        el.inlineRecentCalls.textContent = "First call of the game";
+      } else {
+        const prevCalls = visibleCalls.slice(0, -1).slice(-4).reverse().map(function (item) {
+          return item.callLabel || formatLabelFor(item.number, state.bingoFormat);
+        });
+        el.inlineRecentCalls.textContent = prevCalls.join(" · ");
+      }
     }
   }
 
   function updateTrackerEntries(entries, allowAlertSound) {
     const list = Array.isArray(entries) ? entries.slice() : [];
-    const cap = clamp(Number(state.displaySettings.maxNearWinEntriesShown) || 8, 1, 20);
-    state.trackerEntries = list.slice(0, cap);
+    const maxThresh = clamp(Number(state.displaySettings.maxRemainingThreshold) || 3, 1, 10);
+    const filteredList = list.filter(function (e) {
+      return typeof e.remainingCount === "number" && e.remainingCount <= maxThresh;
+    });
+    const baseCap = clamp(Number(state.displaySettings.maxNearWinEntriesShown) || 8, 1, 20);
+    const cap = effectiveSelectiveMode() === "BINGO_LIVE" ? Math.max(baseCap, 6) : baseCap;
+    state.trackerEntries = filteredList.slice(0, cap);
 
     const oneAwayEntries = state.trackerEntries.filter(function (e) { return Boolean(e.isOneAway); });
     state.nearBingoCount = oneAwayEntries.length;
@@ -1385,10 +1762,15 @@
     });
     state.seenOneAwayKeys = currentOneAwayKeys;
 
+    const trackerVisible = effectiveSelectiveMode() === "NUMBERS_NEEDED_TO_WIN" ||
+      effectiveSelectiveMode() === "BINGO_LIVE" ||
+      (effectiveSelectiveMode() === "CUSTOM" && hasCustomComponent("NUMBERS_NEEDED_TO_WIN")) ||
+      (effectiveSelectiveMode() === "FULL_BINGO_SCREEN" && Boolean(state.displaySettings.showNumbersNeededToWin));
+
     const canNearWinAlert =
       effectiveMode() === "SHOWTIME" &&
       Boolean(state.displaySettings.nearWinAnimationsEnabled) &&
-      Boolean(state.displaySettings.showNumbersNeededToWin);
+      trackerVisible;
 
     if (oneAwayEntries.length > 0 && canNearWinAlert) {
       if (hasNewOneAway) {
@@ -1438,6 +1820,32 @@
         ? "Waiting for calls to calculate numbers needed..."
         : "No cards within threshold (" + state.displaySettings.maxRemainingThreshold + " numbers away).";
       el.trackerList.appendChild(empty);
+      return;
+    }
+
+    if (effectiveSelectiveMode() === "BINGO_LIVE") {
+      state.trackerEntries.slice(0, 6).forEach(function (entry) {
+        const row = document.createElement("div");
+        row.className = "tv-live-tracker-row" + (entry.isOneAway ? " tv-tracker-item-one-away" : "");
+
+        const textWrap = document.createElement("span");
+        textWrap.className = "tv-live-tracker-text";
+
+        const nameStrong = document.createElement("strong");
+        nameStrong.textContent = entry.playerDisplayName || "Player";
+        textWrap.appendChild(nameStrong);
+
+        const neededText = (entry.neededLabels || []).join(", ");
+        textWrap.appendChild(document.createTextNode(neededText ? " · " + neededText : ""));
+
+        const leftPill = document.createElement("span");
+        leftPill.className = "tv-live-tracker-left";
+        leftPill.textContent = (entry.remainingCount || 0) + " left";
+
+        row.appendChild(textWrap);
+        row.appendChild(leftPill);
+        el.trackerList.appendChild(row);
+      });
       return;
     }
 
@@ -1492,8 +1900,21 @@
     const visible = state.winners.filter(function (w) {
       return w.status === "CONFIRMED" || w.status === "DETECTED";
     });
+    const sel = effectiveSelectiveMode();
+    const keepVisibleWhenEmpty = sel === "WINNER_DISPLAY" || (sel === "CUSTOM" && hasCustomComponent("WINNER_NOTIFICATIONS"));
+
     if (visible.length === 0) {
-      el.winnersCard.classList.add("tv-hidden");
+      if (el.winnersCount) el.winnersCount.textContent = "0";
+      clearChildren(el.winnersList);
+      if (keepVisibleWhenEmpty) {
+        el.winnersCard.classList.remove("tv-hidden");
+        const emptyBox = document.createElement("div");
+        emptyBox.className = "tv-winners-empty";
+        emptyBox.textContent = "Waiting for the next server-validated Bingo winner...";
+        el.winnersList.appendChild(emptyBox);
+      } else {
+        el.winnersCard.classList.add("tv-hidden");
+      }
       return;
     }
     el.winnersCard.classList.remove("tv-hidden");
@@ -1526,12 +1947,14 @@
 
   function renderBoard() {
     clearChildren(el.masterBoard);
+    const is90 = state.bingoFormat === "BALL_90";
+    el.masterBoard.classList.toggle("tv-board-90", is90);
     const hidePending = activeSequence.active && !activeSequence.committedToBoard && activeSequence.pendingNumber !== null;
     const latestVisibleNumber = hidePending
       ? (state.calledNumbers.length >= 2 ? state.calledNumbers[state.calledNumbers.length - 2].number : null)
       : state.lastCalledNumber;
 
-    if (state.bingoFormat === "BALL_90") {
+    if (is90) {
       if (el.boardLegend) el.boardLegend.textContent = "1 – 90 UK FORMAT";
       for (let rowIdx = 0; rowIdx < 9; rowIdx += 1) {
         const rowEl = document.createElement("div");
@@ -1577,6 +2000,17 @@
     return cell;
   }
 
+  function renderStats() {
+    const maxNum = maxNumberFor(state.bingoFormat);
+    const pct = maxNum > 0 ? Math.round((state.calledCount / maxNum) * 100) : 0;
+    if (el.statsProgressPct) el.statsProgressPct.textContent = pct + "%";
+    if (el.statsProgress) el.statsProgress.textContent = state.calledCount + " / " + maxNum;
+    if (el.statsProgressFill) el.statsProgressFill.style.width = pct + "%";
+    if (el.statsPlayers) el.statsPlayers.textContent = state.connectedPlayers + " / " + state.registeredPlayers;
+    if (el.statsCards) el.statsCards.textContent = String(state.totalAssignedCards);
+    if (el.statsCode) el.statsCode.textContent = state.gameCode || "------";
+  }
+
   function renderFooter() {
     el.playersMetric.textContent = state.connectedPlayers + " Connected · " + state.registeredPlayers + " Players";
     el.cardsMetric.textContent = state.totalAssignedCards + " Cards in Play";
@@ -1591,12 +2025,14 @@
   }
 
   function renderAll(animatePop) {
+    document.body.classList.toggle("tv-format-90", state.bingoFormat === "BALL_90");
     renderLayoutVisibility();
     renderHeader();
     renderHero(animatePop);
     renderTracker();
     renderWinners();
     renderBoard();
+    renderStats();
     renderFooter();
   }
 
@@ -1690,10 +2126,51 @@
     const payload = envelope.payload || {};
     switch (envelope.eventType) {
       case "STATE_SYNC":
+      case "DISPLAY_STATE_SYNC":
         applySnapshot(payload);
         break;
       case "TV_SETTINGS_UPDATED":
         applyDisplaySettings(payload);
+        break;
+      case "DISPLAY_MODE_CHANGED":
+        if (payload.deviceName) state.deviceName = payload.deviceName;
+        if (payload.selectedMode) state.selectedMode = String(payload.selectedMode).toUpperCase();
+        state.assignedLayoutId = payload.assignedLayoutId || null;
+        state.activeLayout = payload.activeLayout || null;
+        if (payload.perDisplaySettings) applyPerDisplaySettingsPayload(payload.perDisplaySettings);
+        renderAll(false);
+        ensureGlobeLoopRunning();
+        break;
+      case "DISPLAY_LAYOUT_UPDATED":
+        if (payload.deviceName) state.deviceName = payload.deviceName;
+        if (payload.selectedMode) state.selectedMode = String(payload.selectedMode).toUpperCase();
+        state.assignedLayoutId = payload.assignedLayoutId || null;
+        state.activeLayout = payload.activeLayout || null;
+        renderAll(false);
+        ensureGlobeLoopRunning();
+        break;
+      case "DISPLAY_SETTINGS_UPDATED":
+        if (payload.perDisplaySettings) {
+          applyPerDisplaySettingsPayload(payload.perDisplaySettings);
+          renderAll(false);
+        }
+        break;
+      case "SESSION_REVOKED":
+        state.revokedByHost = true;
+        if (reconnectTimer) {
+          clearTimeout(reconnectTimer);
+          reconnectTimer = null;
+        }
+        setConnectionStatus("offline", "Disconnected");
+        if (el.revokedReason && payload.reason) {
+          el.revokedReason.textContent = String(payload.reason);
+        }
+        if (el.revokedOverlay) {
+          el.revokedOverlay.classList.remove("tv-hidden");
+        }
+        if (ws) {
+          try { ws.close(); } catch (_) {}
+        }
         break;
       case "TV_TEST_EVENT":
         if (payload.kind === "TEST_ANIMATION") {
@@ -1755,12 +2232,14 @@
         const key = (payload.winnerId || "") + ":" + (payload.status || "");
         if (!state.celebratedWinnerKeys.has(key)) {
           state.celebratedWinnerKeys.add(key);
-          const delayBeforeCelebration = activeSequence.active && !activeSequence.committedToBoard
-            ? clamp(Math.round(activeSequence.durationMs * 0.65), 400, 3200)
-            : 250;
-          setTimeout(function () {
-            showCelebrationForActiveWinners();
-          }, delayBeforeCelebration);
+          if (isCelebrationVisibleInCurrentMode()) {
+            const delayBeforeCelebration = activeSequence.active && !activeSequence.committedToBoard
+              ? clamp(Math.round(activeSequence.durationMs * 0.65), 400, 3200)
+              : 250;
+            setTimeout(function () {
+              showCelebrationForActiveWinners();
+            }, delayBeforeCelebration);
+          }
         }
         break;
       }
@@ -1779,6 +2258,7 @@
   }
 
   function requestSync() {
+    if (state.revokedByHost) return;
     if (ws && ws.readyState === WebSocket.OPEN) {
       ws.send(JSON.stringify({ type: "REQUEST_SYNC", clientTime: Date.now() }));
     } else {
@@ -1787,25 +2267,61 @@
   }
 
   function fetchStateHttp() {
-    fetch("/api/tv/state", { cache: "no-store" })
+    if (state.revokedByHost) return;
+    const url = state.displayId
+      ? "/api/displays/" + encodeURIComponent(state.displayId) + "/state"
+      : "/api/tv/state";
+    fetch(url, { cache: "no-store" })
       .then(function (resp) { return resp.ok ? resp.json() : null; })
       .then(function (data) { if (data) applySnapshot(data); })
       .catch(function () { /* retry via reconnect timer */ });
   }
 
+  function sendHeartbeat() {
+    if (state.revokedByHost) return;
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify({ type: "PING", clientTime: Date.now() }));
+      return;
+    }
+    if (state.displayId && state.displayToken) {
+      fetch("/api/displays/" + encodeURIComponent(state.displayId) + "/heartbeat", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ displayToken: state.displayToken })
+      }).catch(function () {});
+    }
+  }
+
+  function ensureHeartbeatLoop() {
+    if (heartbeatTimer) return;
+    heartbeatTimer = setInterval(sendHeartbeat, 25000);
+  }
+
   function connectWebSocket() {
+    if (state.revokedByHost) return;
     if (reconnectTimer) {
       clearTimeout(reconnectTimer);
       reconnectTimer = null;
     }
     setConnectionStatus("connecting", "Connecting...");
     const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
-    const socket = new WebSocket(proto + "//" + window.location.host + "/ws/tv");
+    const params = [];
+    if (state.displayId) {
+      params.push("displayId=" + encodeURIComponent(state.displayId));
+    } else {
+      params.push("autoRegister=true");
+    }
+    if (state.displayToken) {
+      params.push("displayToken=" + encodeURIComponent(state.displayToken));
+    }
+    const qs = params.length > 0 ? "?" + params.join("&") : "";
+    const socket = new WebSocket(proto + "//" + window.location.host + "/ws/tv" + qs);
     ws = socket;
 
     socket.onopen = function () {
       reconnectAttempt = 0;
       setConnectionStatus("live", "Live Display");
+      ensureHeartbeatLoop();
     };
 
     socket.onmessage = function (event) {
@@ -1817,7 +2333,13 @@
       }
     };
 
-    socket.onclose = function () {
+    socket.onclose = function (event) {
+      if (state.revokedByHost || (event && event.code === 4001)) {
+        state.revokedByHost = true;
+        setConnectionStatus("offline", "Disconnected");
+        if (el.revokedOverlay) el.revokedOverlay.classList.remove("tv-hidden");
+        return;
+      }
       setConnectionStatus("offline", "Reconnecting...");
       const delayMs = Math.min(10000, 1000 * Math.pow(2, reconnectAttempt));
       reconnectAttempt += 1;
@@ -1830,6 +2352,55 @@
     socket.onerror = function () {
       socket.close();
     };
+  }
+
+  function registerDisplayAndStart() {
+    const search = new URLSearchParams(window.location.search || "");
+    const reqDisplayId = search.get("displayId") || state.displayId || null;
+    const reqMode = search.get("mode") || null;
+    const reqName = search.get("deviceName") || search.get("name") || null;
+    const reqType = search.get("deviceType") || "BROWSER_TV";
+
+    fetch("/api/displays/register", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        displayId: reqDisplayId,
+        displayToken: state.displayToken,
+        deviceName: reqName,
+        deviceType: reqType,
+        connectionType: "LOCAL_URL",
+        preferredMode: reqMode
+      })
+    })
+      .then(function (resp) { return resp.ok ? resp.json() : null; })
+      .then(function (reg) {
+        if (reg && reg.displayId) {
+          state.displayId = reg.displayId;
+          state.displayToken = reg.displayToken || state.displayToken;
+          state.deviceName = reg.deviceName || state.deviceName;
+          if (reg.selectedMode) state.selectedMode = String(reg.selectedMode).toUpperCase();
+          state.assignedLayoutId = reg.assignedLayoutId || null;
+          state.activeLayout = reg.activeLayout || null;
+          if (reg.displaySettings) {
+            applyPerDisplaySettingsPayload(reg.displaySettings);
+          }
+          if (window.history && window.history.replaceState) {
+            const nextSearch = new URLSearchParams(window.location.search || "");
+            if (nextSearch.get("displayId") !== reg.displayId) {
+              nextSearch.set("displayId", reg.displayId);
+              window.history.replaceState(null, "", window.location.pathname + "?" + nextSearch.toString());
+            }
+          }
+        }
+      })
+      .catch(function () {
+        // Proceed with standard WS connection if registration endpoint temporarily unreachable
+      })
+      .finally(function () {
+        fetchStateHttp();
+        connectWebSocket();
+      });
   }
 
   // --- Controls & Lifecycle ---
@@ -1877,8 +2448,26 @@
     });
   }
 
+  document.addEventListener("fullscreenchange", function () {
+    const active = Boolean(document.fullscreenElement);
+    document.body.classList.toggle("tv-is-fullscreen", active);
+    if (el.fullscreenBtn) {
+      el.fullscreenBtn.textContent = active ? "Exit Fullscreen" : "Fullscreen";
+      el.fullscreenBtn.setAttribute("aria-pressed", String(active));
+    }
+  });
+
   if (el.celebrationCloseBtn) {
     el.celebrationCloseBtn.addEventListener("click", hideCelebrationOverlay);
+  }
+
+  if (el.reconnectBtn) {
+    el.reconnectBtn.addEventListener("click", function () {
+      state.revokedByHost = false;
+      reconnectAttempt = 0;
+      if (el.revokedOverlay) el.revokedOverlay.classList.add("tv-hidden");
+      registerDisplayAndStart();
+    });
   }
 
   document.addEventListener("visibilitychange", function () {
@@ -1895,6 +2484,5 @@
 
   applyDisplaySettings(DEFAULT_SETTINGS);
   drawSingleGlobeFrame(performance.now(), false);
-  fetchStateHttp();
-  connectWebSocket();
+  registerDisplayAndStart();
 })();

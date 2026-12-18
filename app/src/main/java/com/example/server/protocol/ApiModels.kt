@@ -448,3 +448,183 @@ data class GameHistoryResponse(
     val totalGames: Int,
     val games: List<GameHistoryItemDto>
 )
+
+// --- Selective Display & Multi-TV Casting DTOs ---
+
+@Serializable
+data class DisplayComponentConfigDto(
+    val componentType: String,
+    val enabled: Boolean = true,
+    val size: String = "STANDARD",
+    val columnSpan: Int = 1,
+    val order: Int = 0
+)
+
+@Serializable
+data class CustomLayoutConfigDto(
+    val layoutType: String = "GRID",
+    val columns: Int = 2,
+    val components: List<DisplayComponentConfigDto> = emptyList()
+)
+
+@Serializable
+data class DisplayLayoutDto(
+    val layoutId: String,
+    val layoutName: String,
+    val templateKey: String,
+    val layoutType: String,
+    val isBuiltIn: Boolean,
+    val config: CustomLayoutConfigDto,
+    val createdAt: Long,
+    val updatedAt: Long
+)
+
+@Serializable
+data class DisplayLayoutsListResponse(
+    val layouts: List<DisplayLayoutDto>
+)
+
+@Serializable
+data class SaveDisplayLayoutRequest(
+    val layoutName: String,
+    val templateKey: String? = null,
+    val config: CustomLayoutConfigDto
+)
+
+@Serializable
+data class PerDisplaySettingsDto(
+    val soundEffectsEnabled: Boolean = true,
+    val voiceAnnouncementsEnabled: Boolean = true,
+    val backgroundMusicEnabled: Boolean = false,
+    val volumeLevel: Float = 0.85f,
+    val globeAnimationEnabled: Boolean = true,
+    val animationDurationMs: Int = 4500,
+    val nearWinAnimationsEnabled: Boolean = true,
+    val winnerConfettiEnabled: Boolean = true,
+    val recentNumbersCount: Int = 10,
+    val maxNearWinEntriesShown: Int = 8,
+    val maxRemainingThreshold: Int = 3,
+    val lowPerformanceMode: Boolean = false
+)
+
+@Serializable
+data class UpdatePerDisplaySettingsRequest(
+    val soundEffectsEnabled: Boolean? = null,
+    val voiceAnnouncementsEnabled: Boolean? = null,
+    val backgroundMusicEnabled: Boolean? = null,
+    val volumeLevel: Float? = null,
+    val globeAnimationEnabled: Boolean? = null,
+    val animationDurationMs: Int? = null,
+    val nearWinAnimationsEnabled: Boolean? = null,
+    val winnerConfettiEnabled: Boolean? = null,
+    val recentNumbersCount: Int? = null,
+    val maxNearWinEntriesShown: Int? = null,
+    val maxRemainingThreshold: Int? = null,
+    val lowPerformanceMode: Boolean? = null
+)
+
+@Serializable
+data class DisplayDeviceDto(
+    val displayId: String,
+    val deviceName: String,
+    val deviceType: String,
+    val connectionType: String,
+    val connectionStatus: String,
+    val selectedMode: String,
+    val assignedLayoutId: String? = null,
+    val assignedLayoutName: String? = null,
+    val clientIp: String? = null,
+    val createdAt: Long,
+    val lastConnectedAt: Long,
+    val lastHeartbeatAt: Long,
+    val isSocketLive: Boolean = false,
+    val activeLayout: DisplayLayoutDto? = null,
+    val displaySettings: PerDisplaySettingsDto = PerDisplaySettingsDto()
+)
+
+@Serializable
+data class DisplaysListResponse(
+    val displays: List<DisplayDeviceDto>
+)
+
+@Serializable
+data class RegisterDisplayRequest(
+    val displayId: String? = null,
+    val displayToken: String? = null,
+    val deviceName: String? = null,
+    val deviceType: String? = null,
+    val connectionType: String? = null,
+    val preferredMode: String? = null
+)
+
+@Serializable
+data class RegisterDisplayResponse(
+    val displayId: String,
+    val displayToken: String,
+    val deviceName: String,
+    val selectedMode: String,
+    val assignedLayoutId: String? = null,
+    val reconnected: Boolean,
+    val activeLayout: DisplayLayoutDto? = null,
+    val displaySettings: PerDisplaySettingsDto = PerDisplaySettingsDto()
+)
+
+@Serializable
+data class CreatePreconfiguredDisplayRequest(
+    val deviceName: String,
+    val deviceType: String? = null,
+    val mode: String? = null,
+    val layoutId: String? = null
+)
+
+@Serializable
+data class DisplayHeartbeatRequest(
+    val displayToken: String? = null
+)
+
+@Serializable
+data class UpdateDisplayModeRequest(
+    val mode: String,
+    val layoutId: String? = null
+)
+
+@Serializable
+data class UpdateDisplayLayoutRequest(
+    val layoutId: String
+)
+
+@Serializable
+data class RenameDisplayRequest(
+    val deviceName: String
+)
+
+@Serializable
+data class SelectiveDisplayStateResponse(
+    val displayId: String,
+    val deviceName: String,
+    val selectedMode: String,
+    val assignedLayoutId: String? = null,
+    val activeLayout: DisplayLayoutDto? = null,
+    val serverName: String,
+    val phase: String,
+    val gameId: String,
+    val gameCode: String,
+    val title: String,
+    val bingoFormat: String,
+    val gameStatus: String,
+    val registeredPlayers: Int,
+    val connectedPlayers: Int,
+    val totalAssignedCards: Int,
+    val calledCount: Int,
+    val remainingCount: Int,
+    val lastCalledNumber: Int? = null,
+    val lastCalledLabel: String? = null,
+    val nearBingoCount: Int = 0,
+    val activePatterns: List<WinningPatternDto> = emptyList(),
+    val winners: List<WinnerRecordDto> = emptyList(),
+    val calledNumbers: List<CalledNumberDto> = emptyList(),
+    val displaySettings: TvDisplaySettingsDto = TvDisplaySettingsDto(),
+    val perDisplaySettings: PerDisplaySettingsDto = PerDisplaySettingsDto(),
+    val trackerEntries: List<TvTrackerEntryDto> = emptyList()
+)
+

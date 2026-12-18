@@ -1,5 +1,6 @@
 package com.example.server
 
+import com.example.domain.model.DisplaySubscriptionCategory
 import com.example.domain.model.ServerEventType
 import com.example.domain.model.SessionRole
 import com.example.server.protocol.ServerEventEnvelope
@@ -19,7 +20,7 @@ import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 
 /**
- * Centralized real-time WebSocket hub managing authenticated player and admin sockets
+ * Centralized real-time WebSocket hub managing authenticated player, admin, and selective TV sockets
  * and dispatching structured ServerEventEnvelope broadcasts.
  */
 class WebSocketHub(
@@ -31,7 +32,9 @@ class WebSocketHub(
         val sessionId: String,
         val role: SessionRole,
         @Volatile var playerId: String?,
-        val socket: WebSocketSession
+        val socket: WebSocketSession,
+        @Volatile var displayId: String? = null,
+        @Volatile var subscriptionCategories: Set<DisplaySubscriptionCategory> = DisplaySubscriptionCategory.entries.toSet()
     )
 
     private val connections = ConcurrentHashMap<String, ClientConnection>()
@@ -42,14 +45,18 @@ class WebSocketHub(
         sessionId: String,
         role: SessionRole,
         playerId: String?,
-        socket: WebSocketSession
+        socket: WebSocketSession,
+        displayId: String? = null,
+        subscriptionCategories: Set<DisplaySubscriptionCategory> = DisplaySubscriptionCategory.entries.toSet()
     ): ClientConnection {
         val connection = ClientConnection(
             connectionId = UUID.randomUUID().toString(),
             sessionId = sessionId,
             role = role,
             playerId = playerId,
-            socket = socket
+            socket = socket,
+            displayId = displayId,
+            subscriptionCategories = subscriptionCategories
         )
         connections[connection.connectionId] = connection
         _activeConnectionCount.value = connections.size
@@ -67,8 +74,17 @@ class WebSocketHub(
         connections[connectionId]?.playerId = newPlayerId
     }
 
+    fun updateDisplaySubscriptions(displayId: String, subscriptions: Set<DisplaySubscriptionCategory>) {
+        connections.values
+            .filter { it.role == SessionRole.TV && it.displayId == displayId }
+            .forEach { it.subscriptionCategories = subscriptions }
+    }
+
     fun hasActiveSocketForPlayer(playerId: String): Boolean =
         connections.values.any { it.playerId == playerId }
+
+    fun hasActiveSocketForDisplay(displayId: String): Boolean =
+        connections.values.any { it.role == SessionRole.TV && it.displayId == displayId }
 
     fun createEnvelope(
         eventType: ServerEventType,
@@ -127,8 +143,56 @@ class WebSocketHub(
         }
     }
 
+    suspend fun sendToDisplay(
+        displayId: String,
+        eventType: ServerEventType,
+        gameId: String,
+        payload: JsonObject
+    ) {
+        val envelope = createEnvelope(eventType, gameId, payload)
+        val encoded = json.encodeToString(envelope)
+        val targets = connections.values.filter { it.role == SessionRole.TV && it.displayId == displayId }
+        for (client in targets) {
+            runCatching {
+                client.socket.send(Frame.Text(encoded))
+            }.onFailure {
+                unregister(client.connectionId)
+            }
+        }
+    }
+
+    suspend fun broadcastToTvDisplays(
+        eventType: ServerEventType,
+        gameId: String,
+        requiredCategory: DisplaySubscriptionCategory? = null,
+        payloadForConnection: (ClientConnection) -> JsonObject
+    ) {
+        val targets = connections.values.filter { conn ->
+            conn.role == SessionRole.TV && (
+                requiredCategory == null ||
+                    conn.displayId == null ||
+                    requiredCategory in conn.subscriptionCategories
+                )
+        }
+        for (client in targets) {
+            val payload = payloadForConnection(client)
+            val envelope = createEnvelope(eventType, gameId, payload)
+            val encoded = json.encodeToString(envelope)
+            runCatching {
+                client.socket.send(Frame.Text(encoded))
+            }.onFailure {
+                unregister(client.connectionId)
+            }
+        }
+    }
+
     suspend fun disconnectPlayer(playerId: String, gameId: String, reason: String) {
         val targets = connections.values.filter { it.playerId == playerId }
+        closeTargets(targets, gameId, reason)
+    }
+
+    suspend fun disconnectDisplay(displayId: String, gameId: String, reason: String) {
+        val targets = connections.values.filter { it.role == SessionRole.TV && it.displayId == displayId }
         closeTargets(targets, gameId, reason)
     }
 

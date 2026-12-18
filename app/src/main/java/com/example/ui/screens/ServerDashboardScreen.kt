@@ -1,18 +1,12 @@
 package com.example.ui.screens
 
 import android.Manifest
-import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.os.Build
 import android.provider.Settings
-import android.view.ViewGroup
-import android.webkit.WebSettings
-import android.webkit.WebView
-import android.webkit.WebViewClient
-import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
@@ -30,7 +24,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
@@ -38,8 +31,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Cast
-import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.DashboardCustomize
 import androidx.compose.material.icons.outlined.Fullscreen
 import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.PlayArrow
@@ -83,9 +76,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
 import com.example.R
 import com.example.data.local.entity.GameEntity
@@ -96,6 +87,7 @@ import com.example.domain.model.ServerRuntimeState
 import com.example.domain.model.TvDisplayMode
 import com.example.network.QrCodeGenerator
 import com.example.ui.MainUiState
+import com.example.ui.components.FullscreenTvDisplayDialog
 import com.example.ui.theme.BingoServerTheme
 import com.example.ui.theme.JetBrainsMonoFontFamily
 
@@ -108,6 +100,7 @@ fun ServerDashboardScreen(
     onCreateNewLobby: () -> Unit,
     onRotateRoomCode: () -> Unit,
     onDismissRecoveryNotice: () -> Unit,
+    onOpenDisplayManager: () -> Unit = {},
     onShowMessage: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -295,16 +288,19 @@ fun ServerDashboardScreen(
                 }
             }
 
-            // 2b. Simple TV Display & Screen Cast Controls
+            // 2b. Simple TV Display, Multi-TV & Screen Cast Controls
             TvDisplayCastCard(
                 isRunning = isRunning,
                 tvMode = uiState.tvDisplaySettings.mode,
+                liveDisplayCount = uiState.displays.count { it.isSocketLive },
+                totalDisplayCount = uiState.displays.size,
                 onShowTvView = { showFullscreenTv = true },
                 onCastScreen = {
                     if (!launchCastSettings(context)) {
                         showCastGuide = true
                     }
-                }
+                },
+                onOpenDisplayManager = onOpenDisplayManager
             )
 
             // 3. Network & Connection Details Section
@@ -829,8 +825,11 @@ fun ServerDashboardScreen(
 private fun TvDisplayCastCard(
     isRunning: Boolean,
     tvMode: TvDisplayMode,
+    liveDisplayCount: Int,
+    totalDisplayCount: Int,
     onShowTvView: () -> Unit,
-    onCastScreen: () -> Unit
+    onCastScreen: () -> Unit,
+    onOpenDisplayManager: () -> Unit
 ) {
     Surface(
         color = MaterialTheme.colorScheme.surface,
@@ -917,72 +916,22 @@ private fun TvDisplayCastCard(
                     Text(stringResource(R.string.action_cast_screen))
                 }
             }
-        }
-    }
-}
 
-@SuppressLint("SetJavaScriptEnabled")
-@Composable
-private fun FullscreenTvDisplayDialog(
-    tvLoopbackUrl: String,
-    onDismiss: () -> Unit
-) {
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(
-            usePlatformDefaultWidth = false,
-            decorFitsSystemWindows = false
-        )
-    ) {
-        BackHandler(onBack = onDismiss)
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(Color.Black)
-        ) {
-            AndroidView(
-                factory = { ctx ->
-                    WebView(ctx).apply {
-                        layoutParams = ViewGroup.LayoutParams(
-                            ViewGroup.LayoutParams.MATCH_PARENT,
-                            ViewGroup.LayoutParams.MATCH_PARENT
-                        )
-                        keepScreenOn = true
-                        settings.javaScriptEnabled = true
-                        settings.domStorageEnabled = false
-                        settings.mediaPlaybackRequiresUserGesture = false
-                        settings.useWideViewPort = true
-                        settings.loadWithOverviewMode = true
-                        settings.cacheMode = WebSettings.LOAD_NO_CACHE
-                        webViewClient = WebViewClient()
-                        loadUrl(tvLoopbackUrl)
-                    }
-                },
-                onRelease = { webView ->
-                    webView.stopLoading()
-                    webView.destroy()
-                },
-                modifier = Modifier.fillMaxSize()
-            )
-
-            Surface(
-                color = Color.Black.copy(alpha = 0.65f),
-                shape = CircleShape,
+            OutlinedButton(
+                onClick = onOpenDisplayManager,
                 modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .statusBarsPadding()
-                    .padding(12.dp)
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .testTag("open_multi_tv_manager_button")
             ) {
-                IconButton(
-                    onClick = onDismiss,
-                    modifier = Modifier.testTag("close_tv_view_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Close,
-                        contentDescription = stringResource(R.string.cd_close_tv_view),
-                        tint = Color.White
-                    )
-                }
+                Icon(
+                    imageVector = Icons.Outlined.DashboardCustomize,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                val suffix = if (totalDisplayCount > 0) " ($liveDisplayCount/$totalDisplayCount live)" else ""
+                Text(stringResource(R.string.action_manage_displays) + suffix)
             }
         }
     }

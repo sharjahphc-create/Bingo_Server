@@ -3,6 +3,7 @@ package com.example.server
 import com.example.data.backup.DatabaseBackupManager
 import com.example.data.repository.BingoEngineRepository
 import com.example.data.repository.BingoServerRepository
+import com.example.data.repository.DisplayManagementRepository
 import com.example.data.repository.TvDisplaySettingsStore
 import com.example.domain.model.ServerLifecycleStatus
 import com.example.domain.model.ServerRuntimeState
@@ -39,7 +40,8 @@ class EmbeddedBingoServer(
     private val rateLimiter: RateLimiter,
     private val assetProvider: StaticWebAssetProvider,
     private val autoCallerController: AutoCallerController,
-    private val tvSettingsStore: TvDisplaySettingsStore? = null
+    private val tvSettingsStore: TvDisplaySettingsStore? = null,
+    private val displayRepository: DisplayManagementRepository? = null
 ) {
     private val lifecycleMutex = Mutex()
     private var serverEngine: EmbeddedServer<CIOApplicationEngine, CIOApplicationEngine.Configuration>? = null
@@ -66,6 +68,7 @@ class EmbeddedBingoServer(
                 assetProvider = assetProvider,
                 autoCallerController = autoCallerController,
                 tvSettingsStore = tvSettingsStore,
+                displayRepository = displayRepository,
                 serverStartedAt = startedAt
             )
         }
@@ -85,6 +88,7 @@ class EmbeddedBingoServer(
             withTimeout(STARTUP_TIMEOUT_MS) {
                 val startedAt = System.currentTimeMillis()
                 repository.prepareServerStartup(recovered = recovered, port = port)
+                displayRepository?.markAllDisplaysDisconnectedOnRestart()
                 val engine = withContext(Dispatchers.IO) {
                     verifyPortAvailable(port)
                     val created = createEngine(port = port, startedAt = startedAt)
@@ -170,6 +174,7 @@ class EmbeddedBingoServer(
         runCatching {
             repository.setServerDesiredRunning(false)
             repository.recordServerStopped(reason)
+            displayRepository?.markAllDisplaysDisconnectedOnRestart()
         }
         _runtimeState.value = ServerRuntimeState(
             status = ServerLifecycleStatus.STOPPED,

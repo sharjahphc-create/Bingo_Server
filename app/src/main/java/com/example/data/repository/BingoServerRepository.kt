@@ -56,6 +56,9 @@ class BingoServerRepository(
     private val database: BingoServerDatabase,
     private val clock: () -> Long = System::currentTimeMillis
 ) {
+    internal val roomDatabase: BingoServerDatabase
+        get() = database
+
     private val settingsDao = database.serverSettingsDao()
     private val gameDao = database.gameDao()
     private val playerDao = database.playerDao()

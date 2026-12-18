@@ -5,13 +5,25 @@ import com.example.data.backup.DatabaseBackupManager
 import com.example.data.repository.AdminAuthResult
 import com.example.data.repository.BingoEngineRepository
 import com.example.data.repository.BingoServerRepository
+import com.example.data.repository.DisplayManagementRepository
 import com.example.data.repository.EngineResult
 import com.example.data.repository.JoinResult
+import com.example.data.repository.ResolvedDisplayState
 import com.example.data.repository.TvDisplaySettingsStore
 import com.example.domain.model.ActorType
 import com.example.domain.model.BingoFormat
 import com.example.domain.model.CallSource
 import com.example.domain.model.ConnectionStatus
+import com.example.domain.model.CustomLayoutConfig
+import com.example.domain.model.DisplayComponentConfig
+import com.example.domain.model.DisplayComponentSize
+import com.example.domain.model.DisplayComponentType
+import com.example.domain.model.DisplayConnectionType
+import com.example.domain.model.DisplayDeviceType
+import com.example.domain.model.DisplayLayoutType
+import com.example.domain.model.DisplaySubscriptionCategory
+import com.example.domain.model.LayoutTemplateKey
+import com.example.domain.model.SelectiveDisplayMode
 import com.example.domain.model.ServerEventType
 import com.example.domain.model.SessionRole
 import com.example.domain.model.TvDisplayMode
@@ -23,6 +35,11 @@ import com.example.engine.LiveMonitoringEngine
 import com.example.engine.PatternMaskSerializer
 import com.example.security.OriginValidator
 import com.example.security.RateLimiter
+import com.example.server.BingoEventBroadcaster.toDto
+import com.example.server.BingoEventBroadcaster.toJsonArray
+import com.example.server.BingoEventBroadcaster.toJsonObject
+import com.example.server.BingoEventBroadcaster.toPerDisplayDto
+import com.example.server.BingoEventBroadcaster.toTvDisplaySettings
 import com.example.server.protocol.AdminAssignCardsRequest
 import com.example.server.protocol.AdminAssignCardsResponse
 import com.example.server.protocol.AdminAuthRequest
@@ -36,8 +53,12 @@ import com.example.server.protocol.CalledNumberDto
 import com.example.server.protocol.CardProgressDto
 import com.example.server.protocol.ClientWsCommand
 import com.example.server.protocol.CreateCustomPatternRequest
+import com.example.server.protocol.CreatePreconfiguredDisplayRequest
 import com.example.server.protocol.CurrentGameResponse
 import com.example.server.protocol.DatabaseSummaryResponse
+import com.example.server.protocol.DisplayHeartbeatRequest
+import com.example.server.protocol.DisplayLayoutsListResponse
+import com.example.server.protocol.DisplaysListResponse
 import com.example.server.protocol.GameHistoryItemDto
 import com.example.server.protocol.GameHistoryResponse
 import com.example.server.protocol.GameHistoryWinnerDto
@@ -51,12 +72,17 @@ import com.example.server.protocol.MyCardsResponse
 import com.example.server.protocol.PlayerMonitoringDto
 import com.example.server.protocol.PlayerSummaryDto
 import com.example.server.protocol.PlayersListResponse
+import com.example.server.protocol.RegisterDisplayRequest
+import com.example.server.protocol.RegisterDisplayResponse
+import com.example.server.protocol.RenameDisplayRequest
 import com.example.server.protocol.RevokeSessionResponse
-import com.example.server.BingoEventBroadcaster.toDto
-import com.example.server.BingoEventBroadcaster.toJsonArray
-import com.example.server.BingoEventBroadcaster.toJsonObject
+import com.example.server.protocol.SaveDisplayLayoutRequest
+import com.example.server.protocol.SelectiveDisplayStateResponse
 import com.example.server.protocol.ServerInfoResponse
 import com.example.server.protocol.TvDisplayStateResponse
+import com.example.server.protocol.UpdateDisplayLayoutRequest
+import com.example.server.protocol.UpdateDisplayModeRequest
+import com.example.server.protocol.UpdatePerDisplaySettingsRequest
 import com.example.server.protocol.UpdateTvDisplaySettingsRequest
 import com.example.server.protocol.WinnerOverrideRequest
 import com.example.server.protocol.WinnerRecordDto
@@ -79,8 +105,10 @@ import io.ktor.server.request.receiveNullable
 import io.ktor.server.response.header
 import io.ktor.server.response.respond
 import io.ktor.server.response.respondText
+import io.ktor.server.routing.delete
 import io.ktor.server.routing.get
 import io.ktor.server.routing.post
+import io.ktor.server.routing.put
 import io.ktor.server.routing.routing
 import io.ktor.server.websocket.WebSockets
 import io.ktor.server.websocket.pingPeriod
@@ -92,7 +120,9 @@ import io.ktor.websocket.close
 import io.ktor.websocket.readText
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -144,8 +174,10 @@ fun Application.configureBingoServer(
     autoCallerController: AutoCallerController? = null,
     serverStartedAt: Long = System.currentTimeMillis(),
     clock: () -> Long = System::currentTimeMillis,
-    tvSettingsStore: TvDisplaySettingsStore? = null
+    tvSettingsStore: TvDisplaySettingsStore? = null,
+    displayRepository: DisplayManagementRepository? = null
 ) {
+    val resolvedDisplayRepo = displayRepository ?: DisplayManagementRepository(repository.roomDatabase, clock)
     val fallbackTvSettings = MutableStateFlow(TvDisplaySettings())
     fun currentTvSettings(): TvDisplaySettings = tvSettingsStore?.current() ?: fallbackTvSettings.value
     fun updateTvSettings(transform: (TvDisplaySettings) -> TvDisplaySettings): TvDisplaySettings {
@@ -903,12 +935,30 @@ fun Application.configureBingoServer(
                         gameId = game.gameId,
                         tvSettings = currentTvSettings()
                     )
-                    webSocketHub.broadcast(
-                        eventType = ServerEventType.STATE_SYNC,
-                        gameId = game.gameId,
-                        roles = setOf(SessionRole.TV),
-                        payload = tvSyncPayload
-                    )
+                    webSocketHub.listConnections()
+                        .filter { it.role == SessionRole.TV }
+                        .forEach { tvConn ->
+                            val connDisplayId = tvConn.displayId
+                            val resolved = connDisplayId?.let { resolvedDisplayRepo.getDisplay(it) }
+                            if (resolved != null) {
+                                val personalized = buildTvStateSyncPayload(
+                                    repository = repository,
+                                    engineRepository = engineRepository,
+                                    gameId = game.gameId,
+                                    tvSettings = resolved.settings.toTvDisplaySettings(currentTvSettings()),
+                                    resolvedDisplay = resolved
+                                )
+                                webSocketHub.sendToConnection(
+                                    tvConn,
+                                    webSocketHub.createEnvelope(ServerEventType.DISPLAY_STATE_SYNC, game.gameId, personalized)
+                                )
+                            } else {
+                                webSocketHub.sendToConnection(
+                                    tvConn,
+                                    webSocketHub.createEnvelope(ServerEventType.STATE_SYNC, game.gameId, tvSyncPayload)
+                                )
+                            }
+                        }
                     call.respond(
                         HttpStatusCode.OK,
                         GamePatternsResponse(
@@ -1373,6 +1423,518 @@ fun Application.configureBingoServer(
             )
         }
 
+        // --- Multi-TV Selective Display & Custom Layout Management Endpoints ---
+
+        // Display registration / reconnect (read-only public spectator display slot)
+        post("/api/displays/register") {
+            call.applySecurityHeaders(isHtml = false)
+            val clientIp = call.clientAddress()
+            if (!call.verifyOrigin(repository, clientIp)) return@post
+
+            val rateDecision = rateLimiter.checkAndConsume("display_register", clientIp, 30, 60_000L)
+            if (!rateDecision.allowed) {
+                call.respond(
+                    HttpStatusCode.TooManyRequests,
+                    ApiErrorResponse("RATE_LIMITED", "Too many display registrations. Please wait.", clock())
+                )
+                return@post
+            }
+
+            val req = runCatching { call.receiveNullable<RegisterDisplayRequest>() }.getOrNull()
+                ?: RegisterDisplayRequest()
+            val preferredMode = req.preferredMode?.let { raw ->
+                SelectiveDisplayMode.entries.firstOrNull { it.name.equals(raw.trim(), ignoreCase = true) }
+            }
+            val deviceType = DisplayDeviceType.fromStored(req.deviceType)
+            val connectionType = DisplayConnectionType.fromStored(req.connectionType)
+            val outcome = resolvedDisplayRepo.registerOrReconnectDisplay(
+                requestedDisplayId = req.displayId,
+                providedToken = req.displayToken,
+                deviceName = req.deviceName,
+                deviceType = deviceType,
+                connectionType = connectionType,
+                clientIp = clientIp,
+                preferredMode = preferredMode,
+                defaults = currentTvSettings()
+            )
+            call.respond(
+                HttpStatusCode.OK,
+                RegisterDisplayResponse(
+                    displayId = outcome.resolved.device.displayId,
+                    displayToken = outcome.rawDisplayToken,
+                    deviceName = outcome.resolved.device.deviceName,
+                    selectedMode = outcome.resolved.mode.name,
+                    assignedLayoutId = outcome.resolved.assignedLayout?.entity?.layoutId,
+                    reconnected = outcome.reconnected,
+                    activeLayout = outcome.resolved.assignedLayout?.toDto(),
+                    displaySettings = outcome.resolved.settings.toPerDisplayDto()
+                )
+            )
+        }
+
+        // Public read-only selective display state scoped strictly to the display's assigned mode/layout
+        get("/api/displays/{displayId}/state") {
+            call.applySecurityHeaders(isHtml = false)
+            val displayId = call.parameters["displayId"]?.trim().orEmpty()
+            val resolved = resolvedDisplayRepo.getDisplay(displayId)
+            if (resolved == null) {
+                call.respond(
+                    HttpStatusCode.NotFound,
+                    ApiErrorResponse("DISPLAY_NOT_FOUND", "Display '$displayId' was not found.", clock())
+                )
+                return@get
+            }
+            val presentedToken = call.request.header("X-Display-Token")
+                ?: call.request.queryParameters["displayToken"]
+            if (!presentedToken.isNullOrBlank()) {
+                val authed = resolvedDisplayRepo.authenticateDisplayToken(displayId, presentedToken)
+                if (authed == null) {
+                    call.respond(
+                        HttpStatusCode.Unauthorized,
+                        ApiErrorResponse("INVALID_DISPLAY_TOKEN", "Invalid display session token.", clock())
+                    )
+                    return@get
+                }
+            }
+            val stateResp = buildSelectiveDisplayStateResponse(
+                repository = repository,
+                engineRepository = engineRepository,
+                resolvedDisplay = resolved,
+                globalDefaults = currentTvSettings()
+            )
+            call.respond(HttpStatusCode.OK, stateResp)
+        }
+
+        // Display heartbeat (requires valid displayToken)
+        post("/api/displays/{displayId}/heartbeat") {
+            call.applySecurityHeaders(isHtml = false)
+            val clientIp = call.clientAddress()
+            if (!call.verifyOrigin(repository, clientIp)) return@post
+            val displayId = call.parameters["displayId"]?.trim().orEmpty()
+            val req = runCatching { call.receiveNullable<DisplayHeartbeatRequest>() }.getOrNull()
+            val token = req?.displayToken
+                ?: call.request.header("X-Display-Token")
+                ?: call.extractBearerToken()
+            val authed = resolvedDisplayRepo.authenticateDisplayToken(displayId, token)
+            if (authed == null) {
+                call.respond(
+                    HttpStatusCode.Unauthorized,
+                    ApiErrorResponse("INVALID_DISPLAY_TOKEN", "Valid display token is required for heartbeat.", clock())
+                )
+                return@post
+            }
+            resolvedDisplayRepo.touchDisplayHeartbeat(displayId, clientIp)
+            call.respond(
+                HttpStatusCode.OK,
+                buildJsonObject {
+                    put("displayId", displayId)
+                    put("serverTime", clock())
+                    put("status", "CONNECTED")
+                }
+            )
+        }
+
+        // Admin-only: List all registered & connected displays
+        get("/api/displays") {
+            call.applySecurityHeaders(isHtml = false)
+            val clientIp = call.clientAddress()
+            if (!call.verifyOrigin(repository, clientIp)) return@get
+            if (!call.requireAdminSession(repository, clock, "Administrator authentication is required to view displays.")) return@get
+
+            val displays = resolvedDisplayRepo.listDisplays().map { resolved ->
+                resolved.toDto(isSocketLive = webSocketHub.hasActiveSocketForDisplay(resolved.device.displayId))
+            }
+            call.respond(HttpStatusCode.OK, DisplaysListResponse(displays))
+        }
+
+        // Admin-only: Pre-create a named TV display slot with an assigned mode/layout
+        post("/api/displays") {
+            call.applySecurityHeaders(isHtml = false)
+            val clientIp = call.clientAddress()
+            if (!call.verifyOrigin(repository, clientIp)) return@post
+            if (!call.requireAdminSession(repository, clock, "Administrator authentication is required to create displays.")) return@post
+
+            val req = call.receive<CreatePreconfiguredDisplayRequest>()
+            val mode = req.mode?.let { raw ->
+                SelectiveDisplayMode.entries.firstOrNull { it.name.equals(raw.trim(), ignoreCase = true) }
+                    ?: return@post call.respond(
+                        HttpStatusCode.BadRequest,
+                        ApiErrorResponse("INVALID_DISPLAY_MODE", "Unknown display mode '$raw'.", clock())
+                    )
+            } ?: SelectiveDisplayMode.FULL_BINGO_SCREEN
+            if (!req.layoutId.isNullOrBlank() && resolvedDisplayRepo.getLayout(req.layoutId) == null) {
+                call.respond(
+                    HttpStatusCode.NotFound,
+                    ApiErrorResponse("LAYOUT_NOT_FOUND", "Display layout '${req.layoutId}' was not found.", clock())
+                )
+                return@post
+            }
+            val created = resolvedDisplayRepo.createOrGetPreconfiguredDisplay(
+                deviceName = req.deviceName,
+                deviceType = DisplayDeviceType.fromStored(req.deviceType),
+                initialMode = mode,
+                layoutId = req.layoutId,
+                defaults = currentTvSettings()
+            )
+            call.respond(HttpStatusCode.Created, created.toDto(isSocketLive = false))
+        }
+
+        // Admin-only: Single display details
+        get("/api/displays/{displayId}") {
+            call.applySecurityHeaders(isHtml = false)
+            val clientIp = call.clientAddress()
+            if (!call.verifyOrigin(repository, clientIp)) return@get
+            if (!call.requireAdminSession(repository, clock, "Administrator authentication is required to inspect display details.")) return@get
+
+            val displayId = call.parameters["displayId"]?.trim().orEmpty()
+            val resolved = resolvedDisplayRepo.getDisplay(displayId)
+                ?: return@get call.respond(
+                    HttpStatusCode.NotFound,
+                    ApiErrorResponse("DISPLAY_NOT_FOUND", "Display '$displayId' was not found.", clock())
+                )
+            call.respond(
+                HttpStatusCode.OK,
+                resolved.toDto(isSocketLive = webSocketHub.hasActiveSocketForDisplay(displayId))
+            )
+        }
+
+        // Admin-only: Switch a display's selective mode (immediately pushes to ONLY that TV)
+        put("/api/displays/{displayId}/mode") {
+            call.applySecurityHeaders(isHtml = false)
+            val clientIp = call.clientAddress()
+            if (!call.verifyOrigin(repository, clientIp)) return@put
+            if (!call.requireAdminSession(repository, clock, "Administrator authentication is required to switch display modes.")) return@put
+
+            val displayId = call.parameters["displayId"]?.trim().orEmpty()
+            val req = call.receive<UpdateDisplayModeRequest>()
+            val mode = SelectiveDisplayMode.entries.firstOrNull { it.name.equals(req.mode.trim(), ignoreCase = true) }
+                ?: return@put call.respond(
+                    HttpStatusCode.BadRequest,
+                    ApiErrorResponse("INVALID_DISPLAY_MODE", "Unknown display mode '${req.mode}'.", clock())
+                )
+            if (!req.layoutId.isNullOrBlank() && resolvedDisplayRepo.getLayout(req.layoutId) == null) {
+                call.respond(
+                    HttpStatusCode.NotFound,
+                    ApiErrorResponse("LAYOUT_NOT_FOUND", "Display layout '${req.layoutId}' was not found.", clock())
+                )
+                return@put
+            }
+
+            val updated = resolvedDisplayRepo.updateDisplayMode(
+                displayId = displayId,
+                mode = mode,
+                layoutId = req.layoutId,
+                clientIp = clientIp
+            ) ?: return@put call.respond(
+                HttpStatusCode.NotFound,
+                ApiErrorResponse("DISPLAY_NOT_FOUND", "Display '$displayId' was not found.", clock())
+            )
+
+            val game = repository.ensureActiveLobbyGame()
+            val syncPayload = buildTvStateSyncPayload(
+                repository = repository,
+                engineRepository = engineRepository,
+                gameId = game.gameId,
+                tvSettings = updated.settings.toTvDisplaySettings(currentTvSettings()),
+                resolvedDisplay = updated
+            )
+            BingoEventBroadcaster.broadcastDisplayModeChanged(webSocketHub, game.gameId, updated, syncPayload)
+            call.respond(
+                HttpStatusCode.OK,
+                updated.toDto(isSocketLive = webSocketHub.hasActiveSocketForDisplay(displayId))
+            )
+        }
+
+        // Admin-only: Assign a custom or template layout to a display
+        put("/api/displays/{displayId}/layout") {
+            call.applySecurityHeaders(isHtml = false)
+            val clientIp = call.clientAddress()
+            if (!call.verifyOrigin(repository, clientIp)) return@put
+            if (!call.requireAdminSession(repository, clock, "Administrator authentication is required to assign display layouts.")) return@put
+
+            val displayId = call.parameters["displayId"]?.trim().orEmpty()
+            val req = call.receive<UpdateDisplayLayoutRequest>()
+            if (resolvedDisplayRepo.getLayout(req.layoutId) == null) {
+                call.respond(
+                    HttpStatusCode.NotFound,
+                    ApiErrorResponse("LAYOUT_NOT_FOUND", "Display layout '${req.layoutId}' was not found.", clock())
+                )
+                return@put
+            }
+            val updated = resolvedDisplayRepo.assignLayoutToDisplay(
+                displayId = displayId,
+                layoutId = req.layoutId,
+                clientIp = clientIp
+            ) ?: return@put call.respond(
+                HttpStatusCode.NotFound,
+                ApiErrorResponse("DISPLAY_NOT_FOUND", "Display '$displayId' was not found.", clock())
+            )
+
+            val game = repository.ensureActiveLobbyGame()
+            val syncPayload = buildTvStateSyncPayload(
+                repository = repository,
+                engineRepository = engineRepository,
+                gameId = game.gameId,
+                tvSettings = updated.settings.toTvDisplaySettings(currentTvSettings()),
+                resolvedDisplay = updated
+            )
+            BingoEventBroadcaster.broadcastDisplayLayoutUpdated(webSocketHub, game.gameId, updated, syncPayload)
+            call.respond(
+                HttpStatusCode.OK,
+                updated.toDto(isSocketLive = webSocketHub.hasActiveSocketForDisplay(displayId))
+            )
+        }
+
+        // Admin-only: Update per-display settings (audio, voice, recent count, tracker thresholds, low-perf)
+        put("/api/displays/{displayId}/settings") {
+            call.applySecurityHeaders(isHtml = false)
+            val clientIp = call.clientAddress()
+            if (!call.verifyOrigin(repository, clientIp)) return@put
+            if (!call.requireAdminSession(repository, clock, "Administrator authentication is required to update display settings.")) return@put
+
+            val displayId = call.parameters["displayId"]?.trim().orEmpty()
+            val req = call.receive<UpdatePerDisplaySettingsRequest>()
+            val updated = resolvedDisplayRepo.updateDisplaySettings(displayId) { cur ->
+                cur.copy(
+                    soundEffectsEnabled = req.soundEffectsEnabled ?: cur.soundEffectsEnabled,
+                    voiceAnnouncementsEnabled = req.voiceAnnouncementsEnabled ?: cur.voiceAnnouncementsEnabled,
+                    backgroundMusicEnabled = req.backgroundMusicEnabled ?: cur.backgroundMusicEnabled,
+                    volumeLevel = req.volumeLevel ?: cur.volumeLevel,
+                    globeAnimationEnabled = req.globeAnimationEnabled ?: cur.globeAnimationEnabled,
+                    animationDurationMs = req.animationDurationMs ?: cur.animationDurationMs,
+                    nearWinAnimationsEnabled = req.nearWinAnimationsEnabled ?: cur.nearWinAnimationsEnabled,
+                    winnerConfettiEnabled = req.winnerConfettiEnabled ?: cur.winnerConfettiEnabled,
+                    recentNumbersCount = req.recentNumbersCount ?: cur.recentNumbersCount,
+                    maxNearWinEntriesShown = req.maxNearWinEntriesShown ?: cur.maxNearWinEntriesShown,
+                    maxRemainingThreshold = req.maxRemainingThreshold ?: cur.maxRemainingThreshold,
+                    lowPerformanceMode = req.lowPerformanceMode ?: cur.lowPerformanceMode
+                )
+            } ?: return@put call.respond(
+                HttpStatusCode.NotFound,
+                ApiErrorResponse("DISPLAY_NOT_FOUND", "Display '$displayId' was not found.", clock())
+            )
+
+            val game = repository.ensureActiveLobbyGame()
+            BingoEventBroadcaster.broadcastDisplaySettingsUpdated(webSocketHub, game.gameId, updated)
+            val syncPayload = buildTvStateSyncPayload(
+                repository = repository,
+                engineRepository = engineRepository,
+                gameId = game.gameId,
+                tvSettings = updated.settings.toTvDisplaySettings(currentTvSettings()),
+                resolvedDisplay = updated
+            )
+            webSocketHub.sendToDisplay(
+                displayId = displayId,
+                eventType = ServerEventType.DISPLAY_STATE_SYNC,
+                gameId = game.gameId,
+                payload = syncPayload
+            )
+            call.respond(
+                HttpStatusCode.OK,
+                updated.toDto(isSocketLive = webSocketHub.hasActiveSocketForDisplay(displayId))
+            )
+        }
+
+        // Admin-only: Rename display
+        put("/api/displays/{displayId}/rename") {
+            call.applySecurityHeaders(isHtml = false)
+            val clientIp = call.clientAddress()
+            if (!call.verifyOrigin(repository, clientIp)) return@put
+            if (!call.requireAdminSession(repository, clock, "Administrator authentication is required to rename displays.")) return@put
+
+            val displayId = call.parameters["displayId"]?.trim().orEmpty()
+            val req = call.receive<RenameDisplayRequest>()
+            if (req.deviceName.isBlank()) {
+                call.respond(
+                    HttpStatusCode.BadRequest,
+                    ApiErrorResponse("INVALID_NAME", "Display name must not be blank.", clock())
+                )
+                return@put
+            }
+            val updated = resolvedDisplayRepo.renameDisplay(displayId, req.deviceName)
+                ?: return@put call.respond(
+                    HttpStatusCode.NotFound,
+                    ApiErrorResponse("DISPLAY_NOT_FOUND", "Display '$displayId' was not found.", clock())
+                )
+            val game = repository.ensureActiveLobbyGame()
+            val syncPayload = buildTvStateSyncPayload(
+                repository = repository,
+                engineRepository = engineRepository,
+                gameId = game.gameId,
+                tvSettings = updated.settings.toTvDisplaySettings(currentTvSettings()),
+                resolvedDisplay = updated
+            )
+            webSocketHub.sendToDisplay(displayId, ServerEventType.DISPLAY_STATE_SYNC, game.gameId, syncPayload)
+            call.respond(
+                HttpStatusCode.OK,
+                updated.toDto(isSocketLive = webSocketHub.hasActiveSocketForDisplay(displayId))
+            )
+        }
+
+        // Admin-only: Disconnect a specific display (optionally preserve saved slot via ?disconnectOnly=true)
+        delete("/api/displays/{displayId}") {
+            call.applySecurityHeaders(isHtml = false)
+            val clientIp = call.clientAddress()
+            if (!call.verifyOrigin(repository, clientIp)) return@delete
+            if (!call.requireAdminSession(repository, clock, "Administrator authentication is required to disconnect displays.")) return@delete
+
+            val displayId = call.parameters["displayId"]?.trim().orEmpty()
+            val disconnectOnly = call.request.queryParameters["disconnectOnly"] == "true"
+            val existing = resolvedDisplayRepo.getDisplay(displayId)
+                ?: return@delete call.respond(
+                    HttpStatusCode.NotFound,
+                    ApiErrorResponse("DISPLAY_NOT_FOUND", "Display '$displayId' was not found.", clock())
+                )
+            val game = repository.ensureActiveLobbyGame()
+            webSocketHub.disconnectDisplay(displayId, game.gameId, "Disconnected by host administrator")
+            if (disconnectOnly) {
+                resolvedDisplayRepo.markDisplayDisconnected(displayId)
+            } else {
+                resolvedDisplayRepo.deleteDisplay(displayId, clientIp)
+            }
+            call.respond(
+                HttpStatusCode.OK,
+                buildJsonObject {
+                    put("displayId", existing.device.displayId)
+                    put("disconnected", true)
+                    put("removed", !disconnectOnly)
+                }
+            )
+        }
+
+        // Admin-only: List built-in & saved custom layouts
+        get("/api/display-layouts") {
+            call.applySecurityHeaders(isHtml = false)
+            val clientIp = call.clientAddress()
+            if (!call.verifyOrigin(repository, clientIp)) return@get
+            if (!call.requireAdminSession(repository, clock, "Administrator authentication is required to list display layouts.")) return@get
+
+            val layouts = resolvedDisplayRepo.listLayouts().map { it.toDto() }
+            call.respond(HttpStatusCode.OK, DisplayLayoutsListResponse(layouts))
+        }
+
+        // Admin-only: Save a new custom combined display layout
+        post("/api/display-layouts") {
+            call.applySecurityHeaders(isHtml = false)
+            val clientIp = call.clientAddress()
+            if (!call.verifyOrigin(repository, clientIp)) return@post
+            if (!call.requireAdminSession(repository, clock, "Administrator authentication is required to save display layouts.")) return@post
+
+            val req = call.receive<SaveDisplayLayoutRequest>()
+            if (req.layoutName.isBlank()) {
+                call.respond(
+                    HttpStatusCode.BadRequest,
+                    ApiErrorResponse("INVALID_LAYOUT_NAME", "Layout name must not be blank.", clock())
+                )
+                return@post
+            }
+            val config = parseLayoutConfigOrNull(req.config)
+                ?: return@post call.respond(
+                    HttpStatusCode.BadRequest,
+                    ApiErrorResponse("INVALID_LAYOUT_CONFIG", "Layout config contains unknown component or layout values.", clock())
+                )
+            val saved = resolvedDisplayRepo.saveCustomLayout(
+                layoutId = null,
+                layoutName = req.layoutName,
+                templateKey = LayoutTemplateKey.fromStored(req.templateKey),
+                config = config,
+                clientIp = clientIp
+            )
+            call.respond(HttpStatusCode.Created, saved.toDto())
+        }
+
+        // Admin-only: Update an existing custom layout and push live updates to assigned TVs
+        put("/api/display-layouts/{layoutId}") {
+            call.applySecurityHeaders(isHtml = false)
+            val clientIp = call.clientAddress()
+            if (!call.verifyOrigin(repository, clientIp)) return@put
+            if (!call.requireAdminSession(repository, clock, "Administrator authentication is required to update display layouts.")) return@put
+
+            val layoutId = call.parameters["layoutId"]?.trim().orEmpty()
+            val existing = resolvedDisplayRepo.getLayout(layoutId)
+                ?: return@put call.respond(
+                    HttpStatusCode.NotFound,
+                    ApiErrorResponse("LAYOUT_NOT_FOUND", "Display layout '$layoutId' was not found.", clock())
+                )
+            if (existing.entity.isBuiltIn) {
+                call.respond(
+                    HttpStatusCode.BadRequest,
+                    ApiErrorResponse("BUILTIN_LAYOUT_IMMUTABLE", "Built-in templates cannot be overwritten; save as a new custom layout instead.", clock())
+                )
+                return@put
+            }
+            val req = call.receive<SaveDisplayLayoutRequest>()
+            val config = parseLayoutConfigOrNull(req.config)
+                ?: return@put call.respond(
+                    HttpStatusCode.BadRequest,
+                    ApiErrorResponse("INVALID_LAYOUT_CONFIG", "Layout config contains unknown component or layout values.", clock())
+                )
+            val saved = resolvedDisplayRepo.saveCustomLayout(
+                layoutId = layoutId,
+                layoutName = req.layoutName,
+                templateKey = LayoutTemplateKey.fromStored(req.templateKey),
+                config = config,
+                clientIp = clientIp
+            )
+            val game = repository.ensureActiveLobbyGame()
+            resolvedDisplayRepo.listDisplays()
+                .filter { it.assignedLayout?.entity?.layoutId == layoutId }
+                .forEach { affected ->
+                    val syncPayload = buildTvStateSyncPayload(
+                        repository = repository,
+                        engineRepository = engineRepository,
+                        gameId = game.gameId,
+                        tvSettings = affected.settings.toTvDisplaySettings(currentTvSettings()),
+                        resolvedDisplay = affected
+                    )
+                    BingoEventBroadcaster.broadcastDisplayLayoutUpdated(webSocketHub, game.gameId, affected, syncPayload)
+                }
+            call.respond(HttpStatusCode.OK, saved.toDto())
+        }
+
+        // Admin-only: Delete a custom layout and safely revert any assigned displays
+        delete("/api/display-layouts/{layoutId}") {
+            call.applySecurityHeaders(isHtml = false)
+            val clientIp = call.clientAddress()
+            if (!call.verifyOrigin(repository, clientIp)) return@delete
+            if (!call.requireAdminSession(repository, clock, "Administrator authentication is required to delete display layouts.")) return@delete
+
+            val layoutId = call.parameters["layoutId"]?.trim().orEmpty()
+            val existing = resolvedDisplayRepo.getLayout(layoutId)
+                ?: return@delete call.respond(
+                    HttpStatusCode.NotFound,
+                    ApiErrorResponse("LAYOUT_NOT_FOUND", "Display layout '$layoutId' was not found.", clock())
+                )
+            if (existing.entity.isBuiltIn) {
+                call.respond(
+                    HttpStatusCode.BadRequest,
+                    ApiErrorResponse("BUILTIN_LAYOUT_IMMUTABLE", "Built-in layout templates cannot be deleted.", clock())
+                )
+                return@delete
+            }
+            val affectedIds = resolvedDisplayRepo.deleteCustomLayout(layoutId, clientIp)
+            val game = repository.ensureActiveLobbyGame()
+            affectedIds.forEach { affectedId ->
+                val resolved = resolvedDisplayRepo.getDisplay(affectedId) ?: return@forEach
+                val syncPayload = buildTvStateSyncPayload(
+                    repository = repository,
+                    engineRepository = engineRepository,
+                    gameId = game.gameId,
+                    tvSettings = resolved.settings.toTvDisplaySettings(currentTvSettings()),
+                    resolvedDisplay = resolved
+                )
+                BingoEventBroadcaster.broadcastDisplayModeChanged(webSocketHub, game.gameId, resolved, syncPayload)
+            }
+            call.respond(
+                HttpStatusCode.OK,
+                buildJsonObject {
+                    put("layoutId", layoutId)
+                    put("deleted", true)
+                    put("revertedDisplays", affectedIds.size)
+                }
+            )
+        }
+
         // Phase 5: Admin-Only Live Monitoring Telemetry Endpoint (Per-Player & Per-Card Breakdown)
         get("/api/admin/monitoring") {
             call.applySecurityHeaders(isHtml = false)
@@ -1782,7 +2344,7 @@ fun Application.configureBingoServer(
             }
         }
 
-        // Phase 5: Public Read-Only TV / Large-Screen Spectator WebSocket (/ws/tv)
+        // Phase 5 + Selective Display: Public Read-Only TV / Large-Screen Spectator WebSocket (/ws/tv)
         webSocket("/ws/tv") {
             if (!OriginValidator.isAllowedOrigin(
                     call.request.header(HttpHeaders.Origin),
@@ -1793,19 +2355,49 @@ fun Application.configureBingoServer(
                 return@webSocket
             }
 
+            val clientIp = call.clientAddress()
+            val queryDisplayId = call.request.queryParameters["displayId"]?.trim()?.takeIf { it.isNotBlank() }
+            val queryDisplayToken = call.request.queryParameters["displayToken"]?.trim()?.takeIf { it.isNotBlank() }
+            val queryDeviceName = call.request.queryParameters["deviceName"]?.trim()?.takeIf { it.isNotBlank() }
+            val queryDeviceType = call.request.queryParameters["deviceType"]?.trim()?.takeIf { it.isNotBlank() }
+            val queryMode = call.request.queryParameters["mode"]?.trim()?.takeIf { it.isNotBlank() }
+            val autoRegister = call.request.queryParameters["autoRegister"] == "true" ||
+                call.request.queryParameters["autoRegister"] == "1"
+
+            val resolvedDisplay: ResolvedDisplayState? = if (queryDisplayId != null || autoRegister) {
+                val parsedMode = queryMode?.let { raw ->
+                    SelectiveDisplayMode.entries.firstOrNull { it.name.equals(raw, ignoreCase = true) }
+                }
+                resolvedDisplayRepo.registerOrReconnectDisplay(
+                    requestedDisplayId = queryDisplayId,
+                    providedToken = queryDisplayToken,
+                    deviceName = queryDeviceName,
+                    deviceType = DisplayDeviceType.fromStored(queryDeviceType),
+                    connectionType = DisplayConnectionType.WEBSOCKET,
+                    clientIp = clientIp,
+                    preferredMode = parsedMode,
+                    defaults = currentTvSettings()
+                ).resolved
+            } else {
+                null
+            }
+
             val game = repository.ensureActiveLobbyGame()
             val conn = webSocketHub.register(
-                sessionId = "tv_${java.util.UUID.randomUUID()}",
+                sessionId = resolvedDisplay?.device?.displayId?.let { "tv_$it" } ?: "tv_${java.util.UUID.randomUUID()}",
                 role = SessionRole.TV,
                 playerId = null,
-                socket = this
+                socket = this,
+                displayId = resolvedDisplay?.device?.displayId,
+                subscriptionCategories = resolvedDisplay?.subscriptions ?: DisplaySubscriptionCategory.entries.toSet()
             )
             try {
                 val tvSyncPayload = buildTvStateSyncPayload(
                     repository = repository,
                     engineRepository = engineRepository,
                     gameId = game.gameId,
-                    tvSettings = currentTvSettings()
+                    tvSettings = resolvedDisplay?.settings?.toTvDisplaySettings(currentTvSettings()) ?: currentTvSettings(),
+                    resolvedDisplay = resolvedDisplay
                 )
                 webSocketHub.sendToConnection(
                     conn,
@@ -1819,6 +2411,9 @@ fun Application.configureBingoServer(
                         }.getOrNull() ?: continue
                         when (command.type.uppercase()) {
                             "PING" -> {
+                                conn.displayId?.let { dId ->
+                                    resolvedDisplayRepo.touchDisplayHeartbeat(dId, clientIp)
+                                }
                                 webSocketHub.sendToConnection(
                                     conn,
                                     webSocketHub.createEnvelope(
@@ -1830,15 +2425,24 @@ fun Application.configureBingoServer(
                             }
                             "REQUEST_SYNC" -> {
                                 val current = repository.ensureActiveLobbyGame()
+                                val latestResolved = conn.displayId?.let { resolvedDisplayRepo.getDisplay(it) }
+                                if (latestResolved != null) {
+                                    webSocketHub.updateDisplaySubscriptions(latestResolved.device.displayId, latestResolved.subscriptions)
+                                }
                                 val payload = buildTvStateSyncPayload(
                                     repository = repository,
                                     engineRepository = engineRepository,
                                     gameId = current.gameId,
-                                    tvSettings = currentTvSettings()
+                                    tvSettings = latestResolved?.settings?.toTvDisplaySettings(currentTvSettings()) ?: currentTvSettings(),
+                                    resolvedDisplay = latestResolved
                                 )
                                 webSocketHub.sendToConnection(
                                     conn,
-                                    webSocketHub.createEnvelope(ServerEventType.STATE_SYNC, current.gameId, payload)
+                                    webSocketHub.createEnvelope(
+                                        if (latestResolved != null) ServerEventType.DISPLAY_STATE_SYNC else ServerEventType.STATE_SYNC,
+                                        current.gameId,
+                                        payload
+                                    )
                                 )
                             }
                         }
@@ -1846,16 +2450,193 @@ fun Application.configureBingoServer(
                 }
             } finally {
                 webSocketHub.unregister(conn.connectionId)
+                conn.displayId?.let { dId ->
+                    if (!webSocketHub.hasActiveSocketForDisplay(dId)) {
+                        runCatching { resolvedDisplayRepo.markDisplayDisconnected(dId) }
+                    }
+                }
             }
         }
     }
+}
+
+private suspend fun ApplicationCall.requireAdminSession(
+    repository: BingoServerRepository,
+    clock: () -> Long,
+    unauthorizedMessage: String
+): Boolean {
+    val token = extractBearerToken()
+    val auth = repository.authenticateToken(token, requiredRole = SessionRole.ADMIN)
+    if (auth != null) return true
+    val playerAuth = repository.authenticateToken(token, requiredRole = SessionRole.PLAYER)
+    val status = if (playerAuth != null) HttpStatusCode.Forbidden else HttpStatusCode.Unauthorized
+    respond(
+        status,
+        ApiErrorResponse(
+            errorCode = if (status == HttpStatusCode.Forbidden) "ADMIN_REQUIRED" else "UNAUTHORIZED",
+            message = unauthorizedMessage,
+            timestamp = clock()
+        )
+    )
+    return false
+}
+
+private fun parseLayoutConfigOrNull(dto: com.example.server.protocol.CustomLayoutConfigDto): CustomLayoutConfig? {
+    val layoutType = DisplayLayoutType.entries.firstOrNull {
+        it.name.equals(dto.layoutType.trim(), ignoreCase = true)
+    } ?: return null
+    val parsedComponents = dto.components.map { item ->
+        val componentType = DisplayComponentType.fromStored(item.componentType) ?: return null
+        val size = DisplayComponentSize.entries.firstOrNull {
+            it.name.equals(item.size.trim(), ignoreCase = true)
+        } ?: DisplayComponentSize.STANDARD
+        DisplayComponentConfig(
+            componentType = componentType,
+            enabled = item.enabled,
+            size = size,
+            columnSpan = item.columnSpan,
+            order = item.order
+        )
+    }
+    return CustomLayoutConfig(
+        layoutType = layoutType,
+        columns = dto.columns,
+        components = parsedComponents
+    ).normalized()
+}
+
+private suspend fun buildSelectiveDisplayStateResponse(
+    repository: BingoServerRepository,
+    engineRepository: BingoEngineRepository,
+    resolvedDisplay: ResolvedDisplayState,
+    globalDefaults: TvDisplaySettings
+): SelectiveDisplayStateResponse {
+    val settings = repository.getOrCreateSettings()
+    val game = repository.ensureActiveLobbyGame()
+    val format = BingoFormat.fromStored(game.bingoFormat)
+    val players = repository.getPlayersForCurrentGame()
+    val cards = engineRepository.getCardsForGame(game.gameId)
+    val calls = engineRepository.getCallsForGame(game.gameId)
+    val activePatterns = engineRepository.getActivePatternsForGame(game.gameId)
+    val winners = engineRepository.getWinnersForGame(game.gameId)
+    val calledSet = calls.mapTo(HashSet()) { it.number }
+    val snapshot = LiveMonitoringEngine.computeSnapshot(
+        players = players,
+        cards = cards,
+        calledNumbers = calledSet,
+        activePatterns = activePatterns,
+        winners = winners
+    )
+    val subs = resolvedDisplay.subscriptions
+    val perSettings = resolvedDisplay.settings
+    val includeTracker = DisplaySubscriptionCategory.TRACKER in subs
+    val includeWinners = DisplaySubscriptionCategory.WINNERS in subs
+    val includeBoard = DisplaySubscriptionCategory.NUMBER_BOARD in subs
+    val includeRecent = DisplaySubscriptionCategory.RECENT_CALLS in subs
+
+    val trackerEntries = if (includeTracker) {
+        LiveMonitoringEngine.computeTvTrackerEntries(
+            players = players,
+            cards = cards,
+            calledNumbers = calledSet,
+            activePatterns = activePatterns,
+            winners = winners,
+            format = format,
+            maxRemainingThreshold = perSettings.maxRemainingThreshold,
+            maxEntries = perSettings.maxNearWinEntriesShown
+        )
+    } else {
+        emptyList()
+    }
+
+    val filteredCalls = when {
+        includeBoard -> calls
+        includeRecent -> calls.takeLast(perSettings.recentNumbersCount)
+        else -> emptyList()
+    }
+
+    val filteredWinners = if (includeWinners) {
+        winners.filter {
+            it.status == WinnerStatus.CONFIRMED.name || it.status == WinnerStatus.DETECTED.name
+        }.map { w ->
+            WinnerRecordDto(
+                winnerId = w.winnerId,
+                gameId = w.gameId,
+                playerId = w.playerId,
+                playerDisplayName = w.playerDisplayName,
+                cardId = w.cardId,
+                cardNumber = w.cardNumber,
+                patternId = w.patternId,
+                patternName = w.patternName,
+                winningNumber = w.winningNumber,
+                winningCallOrder = w.winningCallOrder,
+                matchedCells = PatternMaskSerializer.decodeMatchedCells(w.matchedCellsJson).map { (r, c) -> listOf(r, c) },
+                status = w.status,
+                detectedAt = w.detectedAt,
+                reviewedAt = w.reviewedAt,
+                overrideReason = null
+            )
+        }
+    } else {
+        emptyList()
+    }
+
+    val lastCall = calls.lastOrNull()
+    val mergedTvSettings = perSettings.toTvDisplaySettings(globalDefaults)
+    return SelectiveDisplayStateResponse(
+        displayId = resolvedDisplay.device.displayId,
+        deviceName = resolvedDisplay.device.deviceName,
+        selectedMode = resolvedDisplay.mode.name,
+        assignedLayoutId = resolvedDisplay.assignedLayout?.entity?.layoutId,
+        activeLayout = resolvedDisplay.assignedLayout?.toDto(),
+        serverName = settings.serverName,
+        phase = SERVER_CURRENT_PHASE,
+        gameId = game.gameId,
+        gameCode = game.gameCode,
+        title = game.title,
+        bingoFormat = game.bingoFormat,
+        gameStatus = game.status,
+        registeredPlayers = snapshot.registeredPlayers,
+        connectedPlayers = snapshot.connectedPlayers,
+        totalAssignedCards = snapshot.assignedCards,
+        calledCount = calls.size,
+        remainingCount = (format.maxNumber - calls.size).coerceAtLeast(0),
+        lastCalledNumber = lastCall?.number,
+        lastCalledLabel = lastCall?.callLabel,
+        nearBingoCount = if (includeTracker) snapshot.nearBingoCardCount else 0,
+        activePatterns = activePatterns.map { p ->
+            WinningPatternDto(
+                patternId = p.patternId,
+                name = p.name,
+                bingoFormat = p.bingoFormat,
+                ruleType = p.ruleType,
+                patternMask = p.patternMask,
+                isPreset = p.isPreset
+            )
+        },
+        winners = filteredWinners,
+        calledNumbers = filteredCalls.map { c ->
+            CalledNumberDto(
+                callId = c.callId,
+                callOrder = c.callOrder,
+                number = c.number,
+                callLabel = c.callLabel,
+                calledBy = c.calledBy,
+                calledAt = c.calledAt
+            )
+        },
+        displaySettings = mergedTvSettings.toDto(),
+        perDisplaySettings = perSettings.toPerDisplayDto(),
+        trackerEntries = trackerEntries.map { it.toDto() }
+    )
 }
 
 internal suspend fun buildTvStateSyncPayload(
     repository: BingoServerRepository,
     engineRepository: BingoEngineRepository,
     gameId: String,
-    tvSettings: TvDisplaySettings = TvDisplaySettings()
+    tvSettings: TvDisplaySettings = TvDisplaySettings(),
+    resolvedDisplay: ResolvedDisplayState? = null
 ): JsonObject {
     val settings = repository.getOrCreateSettings()
     val game = repository.ensureActiveLobbyGame()
@@ -1873,16 +2654,38 @@ internal suspend fun buildTvStateSyncPayload(
         activePatterns = activePatterns,
         winners = winners
     )
-    val trackerEntries = LiveMonitoringEngine.computeTvTrackerEntries(
-        players = players,
-        cards = cards,
-        calledNumbers = calledSet,
-        activePatterns = activePatterns,
-        winners = winners,
-        format = format,
-        maxRemainingThreshold = tvSettings.maxRemainingThreshold,
-        maxEntries = tvSettings.maxNearWinEntriesShown
-    )
+    val subs = resolvedDisplay?.subscriptions ?: DisplaySubscriptionCategory.entries.toSet()
+    val includeTracker = DisplaySubscriptionCategory.TRACKER in subs
+    val includeWinners = DisplaySubscriptionCategory.WINNERS in subs
+    val includeBoard = DisplaySubscriptionCategory.NUMBER_BOARD in subs
+    val includeRecent = DisplaySubscriptionCategory.RECENT_CALLS in subs
+
+    val trackerEntries = if (includeTracker) {
+        LiveMonitoringEngine.computeTvTrackerEntries(
+            players = players,
+            cards = cards,
+            calledNumbers = calledSet,
+            activePatterns = activePatterns,
+            winners = winners,
+            format = format,
+            maxRemainingThreshold = tvSettings.maxRemainingThreshold,
+            maxEntries = tvSettings.maxNearWinEntriesShown
+        )
+    } else {
+        emptyList()
+    }
+    val callsForPayload = when {
+        resolvedDisplay == null || includeBoard -> calls
+        includeRecent -> calls.takeLast(resolvedDisplay.settings.recentNumbersCount)
+        else -> emptyList()
+    }
+    val winnersForPayload = if (includeWinners) {
+        winners.filter {
+            it.status == WinnerStatus.CONFIRMED.name || it.status == WinnerStatus.DETECTED.name
+        }
+    } else {
+        emptyList()
+    }
     val lastCall = calls.lastOrNull()
 
     return buildJsonObject {
@@ -1898,10 +2701,18 @@ internal suspend fun buildTvStateSyncPayload(
         put("totalAssignedCards", snapshot.assignedCards)
         put("calledCount", calls.size)
         put("remainingCount", (format.maxNumber - calls.size).coerceAtLeast(0))
-        put("nearBingoCount", snapshot.nearBingoCardCount)
+        put("nearBingoCount", if (includeTracker) snapshot.nearBingoCardCount else 0)
         if (lastCall != null) {
             put("lastCalledNumber", lastCall.number)
             put("lastCalledLabel", lastCall.callLabel)
+        }
+        if (resolvedDisplay != null) {
+            put("displayId", resolvedDisplay.device.displayId)
+            put("deviceName", resolvedDisplay.device.deviceName)
+            put("selectedMode", resolvedDisplay.mode.name)
+            put("assignedLayoutId", resolvedDisplay.assignedLayout?.entity?.layoutId?.let { JsonPrimitive(it) } ?: JsonNull)
+            resolvedDisplay.assignedLayout?.let { put("activeLayout", it.toJsonObject()) }
+            put("perDisplaySettings", resolvedDisplay.settings.toJsonObject())
         }
         put(
             "activePatterns",
@@ -1920,9 +2731,7 @@ internal suspend fun buildTvStateSyncPayload(
         put(
             "winners",
             buildJsonArray {
-                winners.filter {
-                    it.status == WinnerStatus.CONFIRMED.name || it.status == WinnerStatus.DETECTED.name
-                }.forEach { w ->
+                winnersForPayload.forEach { w ->
                     add(
                         buildJsonObject {
                             put("winnerId", w.winnerId)
@@ -1939,7 +2748,7 @@ internal suspend fun buildTvStateSyncPayload(
         put(
             "calledNumbers",
             buildJsonArray {
-                calls.forEach { c ->
+                callsForPayload.forEach { c ->
                     add(
                         buildJsonObject {
                             put("callOrder", c.callOrder)

@@ -49,8 +49,10 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.example.R
+import com.example.domain.model.ServerLifecycleStatus
 import com.example.ui.screens.AdminPinSetupScreen
 import com.example.ui.screens.AuditLogScreen
+import com.example.ui.screens.DisplayManagementScreen
 import com.example.ui.screens.GameConsoleScreen
 import com.example.ui.screens.PlayersScreen
 import com.example.ui.screens.ServerDashboardScreen
@@ -72,6 +74,9 @@ data object AuditRoute
 
 @Serializable
 data object SettingsRoute
+
+@Serializable
+data object DisplaysRoute
 
 private data class TopLevelDestination(
     val route: Any,
@@ -243,6 +248,7 @@ fun BingoServerRoot(
                         onCreateNewLobby = viewModel::createNewLobby,
                         onRotateRoomCode = viewModel::rotateRoomCode,
                         onDismissRecoveryNotice = viewModel::dismissRecoveryNotice,
+                        onOpenDisplayManager = { navController.navigate(DisplaysRoute) },
                         onShowMessage = { msg ->
                             coroutineScope.launch { snackbarHostState.showSnackbar(msg) }
                         }
@@ -315,10 +321,36 @@ fun BingoServerRoot(
                         onUpdateTvSettings = { transform -> viewModel.updateTvDisplaySettings(transform) },
                         onTestTvAnimation = viewModel::testTvAnimation,
                         onTestTvAnnouncement = viewModel::testTvAnnouncement,
+                        onOpenDisplayManager = { navController.navigate(DisplaysRoute) },
                         onRefreshBackupSummary = viewModel::refreshHistoryAndSummary,
                         onExportBackup = viewModel::exportBackup,
                         onInspectBackupJson = viewModel::inspectBackupJson,
                         onConfirmRestoreBackup = viewModel::confirmRestoreBackup,
+                        onShowMessage = { msg ->
+                            coroutineScope.launch { snackbarHostState.showSnackbar(msg) }
+                        }
+                    )
+                }
+
+                composable<DisplaysRoute> {
+                    DisplayManagementScreen(
+                        displays = uiState.displays,
+                        layouts = uiState.displayLayouts,
+                        baseTvUrl = uiState.tvDisplayUrl,
+                        activePort = uiState.activePort,
+                        isServerRunning = uiState.runtimeState.status == ServerLifecycleStatus.RUNNING,
+                        onNavigateBack = { navController.popBackStack() },
+                        onCreateDisplaySlot = { name, mode, layoutId ->
+                            viewModel.createDisplaySlot(name, mode, layoutId)
+                        },
+                        onSwitchDisplayMode = viewModel::switchDisplayMode,
+                        onAssignLayoutToDisplay = viewModel::assignLayoutToDisplay,
+                        onUpdatePerDisplaySettings = viewModel::updatePerDisplaySettings,
+                        onRenameDisplay = viewModel::renameDisplay,
+                        onDisconnectDisplay = viewModel::disconnectDisplay,
+                        onTestDisplayEvent = viewModel::testDisplayEvent,
+                        onSaveCustomLayout = viewModel::saveCustomDisplayLayout,
+                        onDeleteCustomLayout = viewModel::deleteCustomDisplayLayout,
                         onShowMessage = { msg ->
                             coroutineScope.launch { snackbarHostState.showSnackbar(msg) }
                         }

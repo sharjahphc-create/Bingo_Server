@@ -272,6 +272,61 @@
     <string name="action_test_tv_animation">Test Animation</string>
     <string name="action_test_tv_announcement">Test Announcement</string>
     <string name="label_tv_mode_badge">Mode: %1$s</string>
+
+    <!-- Multi-TV Selective Display & Custom Layout Builder -->
+    <string name="displays_screen_title">TV Displays &amp; Layouts</string>
+    <string name="action_manage_displays">Manage Multi-TV Displays</string>
+    <string name="action_new_tv_slot">New TV</string>
+    <string name="action_create_custom_layout">Custom Layout</string>
+    <string name="cd_back_to_previous">Back</string>
+    <string name="displays_cast_info_title">Independent Multi-TV vs Screen Cast</string>
+    <string name="displays_cast_info_body">Open each display\u2019s unique Wi-Fi URL (/tv?displayId=...) on Android TV, Smart TVs, or tablets so every screen runs its own mode independently over LAN—no internet required. Standard Cast/Smart View mirrors your phone screen instead (true Google Cast Custom Receiver requires internet &amp; a registered Cast App ID).</string>
+    <string name="displays_metric_live">Live TVs</string>
+    <string name="displays_metric_slots">Saved TVs</string>
+    <string name="displays_metric_layouts">Custom Layouts</string>
+    <string name="displays_section_devices">Connected &amp; Saved Displays</string>
+    <string name="displays_section_layouts">Display Layouts &amp; Templates</string>
+    <string name="displays_empty_title">No TV displays registered yet</string>
+    <string name="displays_empty_body">Pre-configure a TV slot here or open /tv on any Smart TV browser on the same Wi-Fi to assign an independent mode.</string>
+    <string name="display_status_live">Live</string>
+    <string name="display_status_offline">Offline</string>
+    <string name="display_layout_label">Layout: %1$s</string>
+    <string name="action_preview_tv">Preview</string>
+    <string name="action_per_tv_settings">TV Settings</string>
+    <string name="action_rename_tv">Rename</string>
+    <string name="action_disconnect_tv">Disconnect</string>
+    <string name="action_remove_tv">Remove</string>
+    <string name="action_test_tv_short">Test</string>
+    <string name="cd_display_qr">Show QR code for this display</string>
+    <string name="cd_copy_display_url">Copy unique URL for this display</string>
+    <string name="dialog_new_tv_title">Create TV Display Slot</string>
+    <string name="label_tv_name">Display Name</string>
+    <string name="label_initial_mode">Initial Display Mode</string>
+    <string name="action_create_tv_slot">Create Display</string>
+    <string name="dialog_rename_tv_title">Rename Display</string>
+    <string name="action_save_name">Save Name</string>
+    <string name="dialog_disconnect_tv_title">Disconnect or Remove Display?</string>
+    <string name="dialog_disconnect_tv_body">Disconnecting ends the live TV WebSocket session while keeping its mode and settings for instant reconnect. Removing deletes the slot permanently.</string>
+    <string name="dialog_per_tv_settings_title">Settings: %1$s</string>
+    <string name="label_recent_numbers_count">Recent Numbers Shown: %1$d</string>
+    <string name="dialog_layout_builder_title_new">Create Custom Display Layout</string>
+    <string name="dialog_layout_builder_title_edit">Edit Custom Layout</string>
+    <string name="label_layout_name">Layout Name</string>
+    <string name="label_starter_template">Starter Template</string>
+    <string name="label_layout_style">Arrangement Style</string>
+    <string name="label_layout_columns">Grid Columns</string>
+    <string name="label_layout_wireframe">Live Stage Preview</string>
+    <string name="label_layout_components">Included Components</string>
+    <string name="action_save_layout">Save Layout</string>
+    <string name="action_clone_template">Customize Copy</string>
+    <string name="action_assign_to_tv">Assign to TV</string>
+    <string name="label_built_in_template">Built-in Template</string>
+    <string name="label_user_custom_layout">Custom Layout</string>
+    <string name="cd_move_component_up">Move component up</string>
+    <string name="cd_move_component_down">Move component down</string>
+    <string name="cd_delete_layout">Delete custom layout</string>
+    <string name="dialog_assign_layout_title">Assign \u201C%1$s\u201D to TV</string>
+    <string name="action_edit_layout">Edit Layout</string>
 </resources>
 
 

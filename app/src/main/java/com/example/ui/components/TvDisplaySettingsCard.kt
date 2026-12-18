@@ -15,9 +15,11 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Campaign
+import androidx.compose.material.icons.outlined.DashboardCustomize
 import androidx.compose.material.icons.outlined.PlayCircle
 import androidx.compose.material.icons.outlined.Remove
 import androidx.compose.material.icons.outlined.Tv
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -47,6 +49,7 @@ fun TvDisplaySettingsCard(
     onUpdateSettings: ((TvDisplaySettings) -> TvDisplaySettings) -> Unit,
     onTestAnimation: () -> Unit,
     onTestAnnouncement: () -> Unit,
+    onOpenDisplayManager: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     Surface(
@@ -305,6 +308,22 @@ fun TvDisplaySettingsCard(
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(stringResource(R.string.action_test_tv_announcement))
                 }
+            }
+
+            FilledTonalButton(
+                onClick = onOpenDisplayManager,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .testTag("settings_manage_displays_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.DashboardCustomize,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(stringResource(R.string.action_manage_displays))
             }
         }
     }

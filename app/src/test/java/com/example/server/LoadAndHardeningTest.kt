@@ -210,7 +210,7 @@ class LoadAndHardeningTest {
         }
         assertEquals(HttpStatusCode.OK, summaryResp.status)
         val summary = summaryResp.body<DatabaseSummaryResponse>()
-        assertEquals(3, summary.schemaVersion)
+        assertEquals(4, summary.schemaVersion)
         assertEquals(SERVER_CURRENT_PHASE, summary.phase)
         assertEquals(1, summary.gameCount)
         assertEquals(1, summary.playerCount)

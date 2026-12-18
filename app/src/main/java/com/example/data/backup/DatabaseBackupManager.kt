@@ -5,6 +5,7 @@ import com.example.data.local.BingoServerDatabase
 import com.example.data.local.entity.AuditLogEntity
 import com.example.data.local.entity.BingoCardEntity
 import com.example.data.local.entity.CalledNumberEntity
+import com.example.data.local.entity.DisplayLayoutEntity
 import com.example.data.local.entity.GameEntity
 import com.example.data.local.entity.GamePatternEntity
 import com.example.data.local.entity.PlayerEntity
@@ -130,6 +131,17 @@ data class BackupAuditLogDto(
 )
 
 @Serializable
+data class BackupDisplayLayoutDto(
+    val layoutId: String,
+    val layoutName: String,
+    val templateKey: String,
+    val layoutType: String,
+    val configJson: String,
+    val createdAt: Long,
+    val updatedAt: Long
+)
+
+@Serializable
 data class BingoBackupPayload(
     val settings: BackupSettingsDto? = null,
     val games: List<BackupGameDto> = emptyList(),
@@ -139,7 +151,8 @@ data class BingoBackupPayload(
     val customPatterns: List<BackupPatternDto> = emptyList(),
     val gamePatterns: List<BackupGamePatternDto> = emptyList(),
     val winners: List<BackupWinnerDto> = emptyList(),
-    val auditLogs: List<BackupAuditLogDto> = emptyList()
+    val auditLogs: List<BackupAuditLogDto> = emptyList(),
+    val displayLayouts: List<BackupDisplayLayoutDto> = emptyList()
 )
 
 @Serializable
@@ -308,6 +321,7 @@ class DatabaseBackupManager(
             val gamePatterns = database.gamePatternDao().getAllLinks()
             val winners = database.winnerRecordDao().getAllWinners()
             val auditLogs = database.auditLogDao().getAllLogs()
+            val customDisplayLayouts = database.displayDao().getAllLayouts().filter { !it.isBuiltIn }
 
             BingoBackupPayload(
                 settings = settings?.let {
@@ -416,6 +430,17 @@ class DatabaseBackupManager(
                         targetId = it.targetId,
                         details = it.details,
                         clientIp = it.clientIp
+                    )
+                },
+                displayLayouts = customDisplayLayouts.map {
+                    BackupDisplayLayoutDto(
+                        layoutId = it.layoutId,
+                        layoutName = it.layoutName,
+                        templateKey = it.templateKey,
+                        layoutType = it.layoutType,
+                        configJson = it.configJson,
+                        createdAt = it.createdAt,
+                        updatedAt = it.updatedAt
                     )
                 }
             )
@@ -603,9 +628,28 @@ class DatabaseBackupManager(
                 database.gameDao().deleteAll()
                 database.auditLogDao().deleteAll()
                 database.winningPatternDao().deleteAllCustomPatterns()
+                database.displayDao().deleteAllCustomLayouts()
 
                 // Re-seed all built-in preset patterns
                 database.winningPatternDao().insertAllIgnore(PatternPresets.allPresets())
+
+                // Restore custom display layouts
+                for (layout in payload.displayLayouts) {
+                    if (layout.layoutId.isNotBlank() && layout.layoutName.isNotBlank()) {
+                        database.displayDao().upsertLayout(
+                            DisplayLayoutEntity(
+                                layoutId = layout.layoutId,
+                                layoutName = layout.layoutName,
+                                templateKey = layout.templateKey,
+                                layoutType = layout.layoutType,
+                                isBuiltIn = false,
+                                configJson = layout.configJson,
+                                createdAt = layout.createdAt,
+                                updatedAt = layout.updatedAt
+                            )
+                        )
+                    }
+                }
 
                 // Restore custom winning patterns
                 if (payload.customPatterns.isNotEmpty()) {
@@ -791,7 +835,7 @@ class DatabaseBackupManager(
 
     companion object {
         const val CURRENT_FORMAT_VERSION = 1
-        const val CURRENT_SCHEMA_VERSION = 3
+        const val CURRENT_SCHEMA_VERSION = 4
         const val MAX_BACKUP_BYTES = 15 * 1024 * 1024 // 15 MB safety cap
     }
 }

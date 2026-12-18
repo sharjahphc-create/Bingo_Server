@@ -10,12 +10,15 @@ import com.example.data.backup.RestoreResult
 import com.example.data.local.entity.AuditLogEntity
 import com.example.data.local.entity.BingoCardEntity
 import com.example.data.local.entity.CalledNumberEntity
+import com.example.data.local.entity.DisplaySettingsEntity
 import com.example.data.local.entity.GameEntity
 import com.example.data.local.entity.PlayerEntity
 import com.example.data.local.entity.ServerSettingsEntity
 import com.example.data.local.entity.WinnerRecordEntity
 import com.example.data.local.entity.WinningPatternEntity
+import com.example.data.repository.DisplayLayoutRecord
 import com.example.data.repository.EngineResult
+import com.example.data.repository.ResolvedDisplayState
 import com.example.di.AppContainer
 import com.example.domain.model.ActorType
 import com.example.domain.model.AutoCallerState
@@ -23,7 +26,11 @@ import com.example.domain.model.BingoFormat
 import com.example.domain.model.CallSource
 import com.example.domain.model.CardStatus
 import com.example.domain.model.ConnectionStatus
+import com.example.domain.model.CustomLayoutConfig
+import com.example.domain.model.DisplayDeviceType
+import com.example.domain.model.LayoutTemplateKey
 import com.example.domain.model.NetworkInfo
+import com.example.domain.model.SelectiveDisplayMode
 import com.example.domain.model.ServerEventType
 import com.example.domain.model.ServerLifecycleStatus
 import com.example.domain.model.ServerRuntimeState
@@ -35,6 +42,11 @@ import com.example.engine.NearBingoAlert
 import com.example.engine.VoiceAnnouncementState
 import com.example.engine.WinnerDetectionEngine
 import com.example.server.BingoEventBroadcaster
+import com.example.server.BingoEventBroadcaster.toDto
+import com.example.server.BingoEventBroadcaster.toTvDisplaySettings
+import com.example.server.buildTvStateSyncPayload
+import com.example.server.protocol.DisplayDeviceDto
+import com.example.server.protocol.DisplayLayoutDto
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -74,7 +86,9 @@ data class MainUiState(
     val auditFilter: ActorType? = null,
     val databaseSummary: DatabaseSummary = DatabaseSummary(),
     val gameHistory: List<GameHistoryRecord> = emptyList(),
-    val recoveredActiveGameNotice: String? = null
+    val recoveredActiveGameNotice: String? = null,
+    val displays: List<DisplayDeviceDto> = emptyList(),
+    val displayLayouts: List<DisplayLayoutDto> = emptyList()
 ) {
     val requiresPinSetup: Boolean
         get() = isInitialized && !settings.isAdminPinConfigured
@@ -168,18 +182,36 @@ class MainViewModel(
         PatternWinnerSnapshot(activePatterns, availablePatterns, winners)
     }
 
+    private val displayDataFlow = combine(
+        container.displayRepository.displaysFlow,
+        container.displayRepository.layoutsFlow,
+        container.webSocketHub.activeConnectionCount
+    ) { resolvedDisplays, layouts, wsCount ->
+        DisplaySnapshot(
+            wsCount = wsCount,
+            displays = resolvedDisplays.map { resolved ->
+                resolved.toDto(
+                    isSocketLive = container.webSocketHub.hasActiveSocketForDisplay(resolved.device.displayId)
+                )
+            },
+            layouts = layouts.map { it.toDto() }
+        )
+    }
+
     private val liveStatusFlow = combine(
         container.embeddedServer.runtimeState,
-        container.webSocketHub.activeConnectionCount,
+        displayDataFlow,
         container.networkMonitor.networkInfo,
         auditLogsFlow,
         _auditFilter
-    ) { runtime, wsCount, network, logs, filter ->
+    ) { runtime, displaySnap, network, logs, filter ->
         LiveSnapshot(
-            runtimeState = runtime.copy(activeWebSocketConnections = wsCount),
+            runtimeState = runtime.copy(activeWebSocketConnections = displaySnap.wsCount),
             networkInfo = network,
             auditLogs = logs,
-            auditFilter = filter
+            auditFilter = filter,
+            displays = displaySnap.displays,
+            displayLayouts = displaySnap.layouts
         )
     }
 
@@ -233,7 +265,9 @@ class MainViewModel(
             auditFilter = live.auditFilter,
             databaseSummary = reliability.databaseSummary,
             gameHistory = reliability.gameHistory,
-            recoveredActiveGameNotice = reliability.recoveredActiveGameNotice
+            recoveredActiveGameNotice = reliability.recoveredActiveGameNotice,
+            displays = live.displays,
+            displayLayouts = live.displayLayouts
         )
     }.stateIn(
         scope = viewModelScope,
@@ -245,6 +279,7 @@ class MainViewModel(
         viewModelScope.launch {
             val settings = container.repository.getOrCreateSettings()
             val game = container.repository.ensureActiveLobbyGame()
+            container.displayRepository.ensureBuiltInLayouts()
             container.engineRepository.getActivePatternsForGame(game.gameId)
             val existingCalls = container.engineRepository.getCallsForGame(game.gameId)
             if ((game.status == "ACTIVE" || game.status == "PAUSED") && existingCalls.isNotEmpty()) {
@@ -296,7 +331,8 @@ class MainViewModel(
                 repository = container.repository,
                 engineRepository = container.engineRepository,
                 newGame = game,
-                tvSettings = container.tvDisplaySettingsStore.current()
+                tvSettings = container.tvDisplaySettingsStore.current(),
+                displayRepository = container.displayRepository
             )
             _snackbarEvents.tryEmit("New round ready — same room code ${game.gameCode}")
         }
@@ -315,7 +351,8 @@ class MainViewModel(
                 repository = container.repository,
                 engineRepository = container.engineRepository,
                 newGame = game,
-                tvSettings = container.tvDisplaySettingsStore.current()
+                tvSettings = container.tvDisplaySettingsStore.current(),
+                displayRepository = container.displayRepository
             )
             _snackbarEvents.tryEmit("New room code: ${game.gameCode}")
         }
@@ -333,7 +370,8 @@ class MainViewModel(
                         repository = container.repository,
                         engineRepository = container.engineRepository,
                         newGame = res.data,
-                        tvSettings = container.tvDisplaySettingsStore.current()
+                        tvSettings = container.tvDisplaySettingsStore.current(),
+                        displayRepository = container.displayRepository
                     )
                     _snackbarEvents.tryEmit("New game ready — same room code ${res.data.gameCode}")
                 }
@@ -754,6 +792,233 @@ class MainViewModel(
         )
     }
 
+    // --- Bingo Selective Display & Multi-TV Actions ---
+
+    fun createDisplaySlot(
+        deviceName: String,
+        mode: SelectiveDisplayMode,
+        layoutId: String? = null,
+        onCreated: ((DisplayDeviceDto) -> Unit)? = null
+    ) {
+        viewModelScope.launch {
+            val created = container.displayRepository.createOrGetPreconfiguredDisplay(
+                deviceName = deviceName,
+                deviceType = DisplayDeviceType.BROWSER_TV,
+                initialMode = mode,
+                layoutId = layoutId,
+                defaults = container.tvDisplaySettingsStore.current()
+            )
+            val dto = created.toDto(isSocketLive = false)
+            _snackbarEvents.tryEmit("Created display '${created.device.deviceName}' (${created.mode.shortLabel})")
+            onCreated?.invoke(dto)
+        }
+    }
+
+    fun switchDisplayMode(
+        displayId: String,
+        mode: SelectiveDisplayMode,
+        layoutId: String? = null
+    ) {
+        viewModelScope.launch {
+            val updated = container.displayRepository.updateDisplayMode(
+                displayId = displayId,
+                mode = mode,
+                layoutId = layoutId
+            ) ?: run {
+                _snackbarEvents.tryEmit("Display not found")
+                return@launch
+            }
+            pushModeChangeToDisplay(updated)
+            _snackbarEvents.tryEmit("${updated.device.deviceName} -> ${updated.mode.shortLabel}")
+        }
+    }
+
+    fun assignLayoutToDisplay(displayId: String, layoutId: String) {
+        viewModelScope.launch {
+            val updated = container.displayRepository.assignLayoutToDisplay(
+                displayId = displayId,
+                layoutId = layoutId
+            ) ?: run {
+                _snackbarEvents.tryEmit("Display or layout not found")
+                return@launch
+            }
+            pushLayoutChangeToDisplay(updated)
+            _snackbarEvents.tryEmit("${updated.device.deviceName} layout: ${updated.assignedLayout?.entity?.layoutName ?: "Custom"}")
+        }
+    }
+
+    fun updatePerDisplaySettings(
+        displayId: String,
+        transform: (DisplaySettingsEntity) -> DisplaySettingsEntity
+    ) {
+        viewModelScope.launch {
+            val updated = container.displayRepository.updateDisplaySettings(displayId, transform) ?: return@launch
+            val gameId = uiState.value.currentGame?.gameId
+                ?: container.repository.ensureActiveLobbyGame().gameId
+            BingoEventBroadcaster.broadcastDisplaySettingsUpdated(container.webSocketHub, gameId, updated)
+            val syncPayload = buildTvStateSyncPayload(
+                repository = container.repository,
+                engineRepository = container.engineRepository,
+                gameId = gameId,
+                tvSettings = updated.settings.toTvDisplaySettings(container.tvDisplaySettingsStore.current()),
+                resolvedDisplay = updated
+            )
+            container.webSocketHub.sendToDisplay(
+                displayId = displayId,
+                eventType = ServerEventType.DISPLAY_STATE_SYNC,
+                gameId = gameId,
+                payload = syncPayload
+            )
+        }
+    }
+
+    fun renameDisplay(displayId: String, newName: String) {
+        viewModelScope.launch {
+            if (newName.isBlank()) {
+                _snackbarEvents.tryEmit("Display name cannot be blank")
+                return@launch
+            }
+            val updated = container.displayRepository.renameDisplay(displayId, newName) ?: return@launch
+            val gameId = uiState.value.currentGame?.gameId
+                ?: container.repository.ensureActiveLobbyGame().gameId
+            val syncPayload = buildTvStateSyncPayload(
+                repository = container.repository,
+                engineRepository = container.engineRepository,
+                gameId = gameId,
+                tvSettings = updated.settings.toTvDisplaySettings(container.tvDisplaySettingsStore.current()),
+                resolvedDisplay = updated
+            )
+            container.webSocketHub.sendToDisplay(
+                displayId = displayId,
+                eventType = ServerEventType.DISPLAY_STATE_SYNC,
+                gameId = gameId,
+                payload = syncPayload
+            )
+            _snackbarEvents.tryEmit("Renamed to ${updated.device.deviceName}")
+        }
+    }
+
+    fun disconnectDisplay(displayId: String, removeRecord: Boolean) {
+        viewModelScope.launch {
+            val existing = container.displayRepository.getDisplay(displayId) ?: return@launch
+            val gameId = uiState.value.currentGame?.gameId
+                ?: container.repository.ensureActiveLobbyGame().gameId
+            container.webSocketHub.disconnectDisplay(
+                displayId = displayId,
+                gameId = gameId,
+                reason = "Disconnected by host administrator"
+            )
+            if (removeRecord) {
+                container.displayRepository.deleteDisplay(displayId)
+                _snackbarEvents.tryEmit("Removed ${existing.device.deviceName}")
+            } else {
+                container.displayRepository.markDisplayDisconnected(displayId)
+                _snackbarEvents.tryEmit("Disconnected ${existing.device.deviceName}")
+            }
+        }
+    }
+
+    fun testDisplayEvent(displayId: String, kind: String) {
+        viewModelScope.launch {
+            val gameId = uiState.value.currentGame?.gameId
+                ?: container.repository.ensureActiveLobbyGame().gameId
+            BingoEventBroadcaster.broadcastTvTestEvent(
+                webSocketHub = container.webSocketHub,
+                gameId = gameId,
+                kind = kind,
+                targetDisplayId = displayId
+            )
+            _snackbarEvents.tryEmit("Sent test signal to display")
+        }
+    }
+
+    fun saveCustomDisplayLayout(
+        layoutId: String?,
+        layoutName: String,
+        templateKey: LayoutTemplateKey,
+        config: CustomLayoutConfig,
+        assignToDisplayId: String? = null
+    ) {
+        viewModelScope.launch {
+            if (layoutName.isBlank()) {
+                _snackbarEvents.tryEmit("Layout name cannot be blank")
+                return@launch
+            }
+            val saved = container.displayRepository.saveCustomLayout(
+                layoutId = layoutId,
+                layoutName = layoutName,
+                templateKey = templateKey,
+                config = config
+            )
+            if (!assignToDisplayId.isNullOrBlank()) {
+                container.displayRepository.assignLayoutToDisplay(
+                    displayId = assignToDisplayId,
+                    layoutId = saved.entity.layoutId
+                )?.let { assigned ->
+                    pushLayoutChangeToDisplay(assigned)
+                }
+            } else {
+                container.displayRepository.listDisplays()
+                    .filter { it.assignedLayout?.entity?.layoutId == saved.entity.layoutId }
+                    .forEach { affected -> pushLayoutChangeToDisplay(affected) }
+            }
+            _snackbarEvents.tryEmit("Saved layout '${saved.entity.layoutName}'")
+        }
+    }
+
+    fun deleteCustomDisplayLayout(layoutId: String) {
+        viewModelScope.launch {
+            val existing = container.displayRepository.getLayout(layoutId) ?: return@launch
+            if (existing.entity.isBuiltIn) {
+                _snackbarEvents.tryEmit("Built-in templates cannot be deleted")
+                return@launch
+            }
+            val affectedIds = container.displayRepository.deleteCustomLayout(layoutId)
+            affectedIds.forEach { affectedId ->
+                container.displayRepository.getDisplay(affectedId)?.let { resolved ->
+                    pushModeChangeToDisplay(resolved)
+                }
+            }
+            _snackbarEvents.tryEmit("Deleted layout '${existing.entity.layoutName}'")
+        }
+    }
+
+    private suspend fun pushModeChangeToDisplay(resolved: ResolvedDisplayState) {
+        val gameId = uiState.value.currentGame?.gameId
+            ?: container.repository.ensureActiveLobbyGame().gameId
+        val syncPayload = buildTvStateSyncPayload(
+            repository = container.repository,
+            engineRepository = container.engineRepository,
+            gameId = gameId,
+            tvSettings = resolved.settings.toTvDisplaySettings(container.tvDisplaySettingsStore.current()),
+            resolvedDisplay = resolved
+        )
+        BingoEventBroadcaster.broadcastDisplayModeChanged(
+            webSocketHub = container.webSocketHub,
+            gameId = gameId,
+            resolved = resolved,
+            syncPayload = syncPayload
+        )
+    }
+
+    private suspend fun pushLayoutChangeToDisplay(resolved: ResolvedDisplayState) {
+        val gameId = uiState.value.currentGame?.gameId
+            ?: container.repository.ensureActiveLobbyGame().gameId
+        val syncPayload = buildTvStateSyncPayload(
+            repository = container.repository,
+            engineRepository = container.engineRepository,
+            gameId = gameId,
+            tvSettings = resolved.settings.toTvDisplaySettings(container.tvDisplaySettingsStore.current()),
+            resolvedDisplay = resolved
+        )
+        BingoEventBroadcaster.broadcastDisplayLayoutUpdated(
+            webSocketHub = container.webSocketHub,
+            gameId = gameId,
+            resolved = resolved,
+            syncPayload = syncPayload
+        )
+    }
+
     // --- Phase 1: Players, Audit & Settings Actions ---
 
     fun revokePlayer(playerId: String) {
@@ -915,11 +1180,19 @@ class MainViewModel(
         val winners: List<WinnerRecordEntity>
     )
 
+    private data class DisplaySnapshot(
+        val wsCount: Int,
+        val displays: List<DisplayDeviceDto>,
+        val layouts: List<DisplayLayoutDto>
+    )
+
     private data class LiveSnapshot(
         val runtimeState: ServerRuntimeState,
         val networkInfo: NetworkInfo,
         val auditLogs: List<AuditLogEntity>,
-        val auditFilter: ActorType?
+        val auditFilter: ActorType?,
+        val displays: List<DisplayDeviceDto>,
+        val displayLayouts: List<DisplayLayoutDto>
     )
 
     private data class ReliabilitySnapshot(

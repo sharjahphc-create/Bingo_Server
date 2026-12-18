@@ -2,12 +2,24 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <title>Bingo Showtime — Live TV Display</title>
   <link rel="stylesheet" href="/assets/tv.css">
 </head>
 <body>
   <canvas id="tv-confetti-canvas" class="tv-confetti-canvas" aria-hidden="true"></canvas>
+
+  <!-- Host Disconnect Overlay (when admin specifically disconnects this TV) -->
+  <div id="tv-revoked-overlay" class="tv-celebration-overlay tv-hidden" role="dialog" aria-modal="true" aria-labelledby="tv-revoked-title">
+    <div class="tv-celebration-card tv-revoked-card">
+      <div class="tv-celebration-kicker">DISPLAY SESSION ENDED</div>
+      <h2 id="tv-revoked-title" class="tv-revoked-title">Disconnected by Host</h2>
+      <p id="tv-revoked-reason" class="tv-revoked-body">The administrator disconnected this display from the active broadcast.</p>
+      <div class="tv-celebration-actions">
+        <button id="tv-reconnect-btn" type="button" class="tv-btn tv-btn-gold">Reconnect Display</button>
+      </div>
+    </div>
+  </div>
 
   <!-- Fullscreen Multi-Winner Celebration Overlay -->
   <div id="tv-celebration-overlay" class="tv-celebration-overlay tv-hidden" role="dialog" aria-modal="true" aria-live="assertive" aria-labelledby="tv-celebration-title">
@@ -32,6 +44,7 @@
   </div>
 
   <div class="tv-shell">
+    <!-- Top Broadcast Header -->
     <header class="tv-header">
       <div class="tv-brand">
         <div class="tv-title-row">
@@ -39,7 +52,8 @@
           <h1 id="tv-server-name" class="tv-server-name">Local Bingo Host</h1>
           <span id="tv-format-pill" class="tv-pill tv-pill-neutral">75-Ball</span>
           <span id="tv-status-pill" class="tv-pill tv-pill-waiting">Waiting</span>
-          <span id="tv-mode-pill" class="tv-pill tv-pill-mode">Showtime</span>
+          <span id="tv-mode-pill" class="tv-pill tv-pill-mode">Full Screen</span>
+          <span id="tv-display-name-pill" class="tv-pill tv-pill-display tv-hidden">TV Display</span>
         </div>
         <div class="tv-meta-row">
           <span id="tv-game-title" class="tv-game-title">Waiting for game...</span>
@@ -49,128 +63,180 @@
       </div>
 
       <div class="tv-join-box">
-        <div class="tv-join-label">JOIN ON LOCAL WI-FI</div>
-        <div id="tv-join-url" class="tv-join-url">--</div>
-        <div class="tv-join-code-row">
+        <div class="tv-join-url-col">
+          <div class="tv-join-label">JOIN ON LOCAL WI-FI</div>
+          <div id="tv-join-url" class="tv-join-url">--</div>
+        </div>
+        <div class="tv-join-divider" aria-hidden="true"></div>
+        <div class="tv-join-code-col">
           <span class="tv-join-code-label">ROOM CODE</span>
           <strong id="tv-game-code" class="tv-game-code">------</strong>
         </div>
       </div>
     </header>
 
+    <!-- Main Broadcast Workspace -->
     <main id="tv-main-grid" class="tv-main">
-      <!-- Left / Center Stage: Glass Bingo Machine + Dramatic Reveal + Board -->
-      <section class="tv-stage-column" aria-label="Bingo draw machine and called number board">
-        <div class="tv-top-stage-grid">
-          <!-- Glass Globe & Reveal Card -->
-          <div id="tv-ball-card" class="tv-ball-card">
-            <div class="tv-ball-card-top">
-              <div class="tv-section-label">BINGO GLASS ROULETTE</div>
-              <div class="tv-stage-badges">
-                <span id="tv-preview-pill" class="tv-pill tv-pill-preview tv-hidden">SAMPLE PREVIEW</span>
-                <span id="tv-machine-status" class="tv-machine-status">Ready</span>
+      <!-- Dynamic Modular Custom Layout Grid (populated cleanly via DOM reparenting in CUSTOM mode) -->
+      <section id="tv-custom-grid" class="tv-custom-grid tv-hidden" aria-label="Custom display layout"></section>
+
+      <!-- Upper 3-Column Stage: Left 40% Globe | Center 25% Number Reveal | Right 35% Tracker -->
+      <section id="tv-stage-row" class="tv-stage-row" aria-label="Live Bingo Draw Stage">
+        <!-- LEFT COLUMN (40%): Large Animated Glass Bingo Globe -->
+        <section id="tv-globe-panel" class="tv-panel tv-globe-panel" aria-label="Glass bingo roulette machine">
+          <div class="tv-panel-head">
+            <span class="tv-section-label">BINGO GLASS ROULETTE</span>
+            <div class="tv-stage-badges">
+              <span id="tv-preview-pill" class="tv-pill tv-pill-preview tv-hidden">SAMPLE PREVIEW</span>
+              <span id="tv-machine-status" class="tv-machine-status">Ready</span>
+            </div>
+          </div>
+
+          <div class="tv-globe-arena">
+            <div id="tv-blower-wrap" class="tv-blower-wrap" aria-hidden="true">
+              <div class="tv-globe-halo"></div>
+              <canvas id="tv-machine-canvas" class="tv-machine-canvas" width="460" height="460"></canvas>
+              <div class="tv-blower-base">
+                <div class="tv-blower-nozzle"></div>
               </div>
             </div>
+          </div>
+          <div id="tv-showtime-card-label" class="tv-showtime-card-label tv-hidden">SHOWTIME</div>
+        </section>
 
-            <div class="tv-machine-stage">
-              <div id="tv-blower-wrap" class="tv-blower-wrap" aria-hidden="true">
-                <div class="tv-globe-halo"></div>
-                <canvas id="tv-machine-canvas" class="tv-machine-canvas" width="320" height="320"></canvas>
-                <div class="tv-blower-base">
-                  <div class="tv-blower-nozzle"></div>
-                </div>
-              </div>
+        <!-- CENTER COLUMN (25%): Current Official Number Reveal -->
+        <section id="tv-reveal-panel" class="tv-panel tv-reveal-panel" aria-label="Current official bingo number">
+          <div class="tv-panel-head">
+            <span id="tv-pedestal-label" class="tv-section-label">OFFICIAL CALL</span>
+            <span id="tv-last-call-order" class="tv-call-order-badge">Ready</span>
+          </div>
 
-              <div id="tv-chute-connector" class="tv-chute-connector" aria-hidden="true">
-                <div id="tv-chute-ball" class="tv-chute-ball"></div>
-              </div>
-
-              <div class="tv-drawn-pedestal">
-                <div class="tv-reveal-spotlight">
-                  <div id="tv-spotlight-aura" class="tv-spotlight-aura"></div>
-                  <div id="tv-current-ball" class="tv-current-ball tv-ball-neutral" aria-live="polite">--</div>
-                </div>
-                <div id="tv-call-announcement" class="tv-call-announcement">Waiting for next call</div>
-                <span id="tv-pedestal-label" class="tv-pedestal-label">OFFICIAL CALL</span>
-              </div>
+          <div class="tv-drawn-pedestal">
+            <div id="tv-chute-connector" class="tv-chute-connector" aria-hidden="true">
+              <div class="tv-chute-track"></div>
+              <div id="tv-chute-ball" class="tv-chute-ball"></div>
             </div>
+
+            <div class="tv-reveal-spotlight">
+              <div id="tv-spotlight-aura" class="tv-spotlight-aura"></div>
+              <div id="tv-current-ball" class="tv-current-ball tv-ball-neutral" aria-live="polite">--</div>
+            </div>
+
+            <div id="tv-call-announcement" class="tv-call-announcement">Waiting for next call</div>
+            <div id="tv-inline-recent-calls" class="tv-inline-recent-calls tv-hidden">No calls yet</div>
 
             <div class="tv-sequence-bar" aria-hidden="true">
               <div id="tv-sequence-fill" class="tv-sequence-fill"></div>
             </div>
+          </div>
 
-            <div class="tv-call-counters">
-              <div class="tv-counter">
-                <span class="tv-counter-label">CALLED</span>
-                <strong id="tv-called-count" class="tv-counter-value">0 / 75</strong>
+          <div class="tv-call-counters">
+            <div class="tv-counter">
+              <span class="tv-counter-label">CALLED</span>
+              <strong id="tv-called-count" class="tv-counter-value">0 / 75</strong>
+            </div>
+            <div class="tv-counter-divider" aria-hidden="true"></div>
+            <div class="tv-counter">
+              <span class="tv-counter-label">REMAINING</span>
+              <strong id="tv-remaining-count" class="tv-counter-value">75</strong>
+            </div>
+            <div class="tv-counter-divider" aria-hidden="true"></div>
+            <div class="tv-counter">
+              <span class="tv-counter-label">FORMAT</span>
+              <strong id="tv-format-metric" class="tv-counter-value">BINGO 75</strong>
+            </div>
+          </div>
+        </section>
+
+        <!-- RIGHT COLUMN (35%): Numbers Needed to Win Live Tracker + Winners -->
+        <aside id="tv-tracker-column" class="tv-tracker-column" aria-label="Numbers needed to win and winners">
+          <div id="tv-tracker-panel" class="tv-panel tv-tracker-card">
+            <div class="tv-tracker-header">
+              <div>
+                <div class="tv-section-label">NUMBERS NEEDED TO WIN</div>
+                <div class="tv-tracker-sub">Live card-by-card progress</div>
               </div>
-              <div class="tv-counter-divider" aria-hidden="true"></div>
-              <div class="tv-counter">
-                <span class="tv-counter-label">REMAINING</span>
-                <strong id="tv-remaining-count" class="tv-counter-value">75</strong>
-              </div>
-              <div class="tv-counter-divider" aria-hidden="true"></div>
-              <div class="tv-counter">
-                <span class="tv-counter-label">FORMAT</span>
-                <strong id="tv-format-metric" class="tv-counter-value">BINGO 75</strong>
-              </div>
+              <span id="tv-near-bingo-badge" class="tv-near-badge tv-hidden">0 · 1 AWAY</span>
+            </div>
+
+            <!-- Near-Win Excitement Alert Banner -->
+            <div id="tv-one-away-banner" class="tv-one-away-banner tv-hidden" role="status" aria-live="polite">
+              <div class="tv-one-away-kicker">ONE NUMBER AWAY!</div>
+              <div id="tv-one-away-detail" class="tv-one-away-detail">--</div>
+            </div>
+
+            <div id="tv-tracker-list" class="tv-tracker-list">
+              <div class="tv-tracker-empty">Waiting for cards to approach a winning pattern...</div>
             </div>
           </div>
 
-          <!-- Recent Numbers Strip -->
-          <div id="tv-recent-card" class="tv-recent-card">
-            <div class="tv-recent-header">
-              <span class="tv-section-label">RECENT CALLS</span>
-              <span id="tv-last-call-order" class="tv-muted">Ready</span>
+          <div id="tv-winners-card" class="tv-panel tv-winners-card tv-hidden" aria-live="assertive">
+            <div class="tv-winners-header">
+              <div>
+                <span class="tv-section-label">WINNERS &amp; CLAIMS</span>
+                <div id="tv-winners-subtitle" class="tv-tracker-sub tv-hidden">Server-validated official winners</div>
+              </div>
+              <span id="tv-winners-count" class="tv-pill tv-pill-active">0</span>
             </div>
-            <div id="tv-recent-calls" class="tv-recent-calls">
-              <span class="tv-muted">No numbers called yet</span>
-            </div>
+            <div id="tv-winners-list" class="tv-winners-list"></div>
           </div>
+        </aside>
+      </section>
+
+      <!-- BOTTOM AREA: Full-Width Recent Calls + Complete Called Number Board -->
+      <section id="tv-bottom-area" class="tv-bottom-area" aria-label="Recent calls and master called number board">
+        <div id="tv-recent-card" class="tv-recent-bar">
+          <div class="tv-recent-head-group">
+            <span class="tv-section-label tv-recent-label">RECENT CALLS</span>
+            <span id="tv-recent-progress-pill" class="tv-pill tv-pill-neutral tv-hidden">0 / 75 CALLED</span>
+          </div>
+          <div id="tv-recent-calls" class="tv-recent-calls">
+            <span class="tv-muted">No numbers called yet</span>
+          </div>
+          <span id="tv-board-legend" class="tv-board-legend">B (1-15) · I (16-30) · N (31-45) · G (46-60) · O (61-75)</span>
         </div>
 
-        <!-- Master Called Numbers Board -->
-        <section class="tv-board-column" aria-label="Master called numbers board">
-          <div class="tv-board-header">
-            <span class="tv-section-label">CALLED NUMBER BOARD</span>
-            <span id="tv-board-legend" class="tv-muted">B · I · N · G · O</span>
+        <section id="tv-board-panel" class="tv-panel tv-board-column" aria-label="Master called numbers board">
+          <div id="tv-board-status-head" class="tv-board-status-head tv-hidden">
+            <span class="tv-section-label">MASTER CALLED NUMBERS BOARD</span>
+            <div class="tv-board-head-metrics">
+              <span id="tv-board-latest-pill" class="tv-pill tv-pill-mode">Latest: --</span>
+              <span id="tv-board-progress-pill" class="tv-pill tv-pill-active">0 / 75</span>
+            </div>
           </div>
           <div id="tv-master-board" class="tv-master-board"></div>
         </section>
       </section>
 
-      <!-- Right Panel: Numbers Needed to Win Live Tracker + Official Winners -->
-      <aside class="tv-tracker-column" aria-label="Numbers needed to win and winners">
-        <div id="tv-tracker-panel" class="tv-tracker-card">
-          <div class="tv-tracker-header">
-            <div>
-              <div class="tv-section-label">NUMBERS NEEDED TO WIN</div>
-              <div class="tv-tracker-sub">Live card-by-card progress</div>
-            </div>
-            <span id="tv-near-bingo-badge" class="tv-near-badge tv-hidden">0 · 1 AWAY</span>
+      <!-- Modular Game & Lobby Stats Panel (used by CUSTOM layouts) -->
+      <section id="tv-stats-panel" class="tv-panel tv-stats-panel tv-hidden" aria-label="Game and lobby statistics">
+        <div class="tv-panel-head">
+          <span class="tv-section-label">LIVE GAME STATS</span>
+          <span id="tv-stats-progress-pct" class="tv-pill tv-pill-active">0%</span>
+        </div>
+        <div class="tv-stats-grid">
+          <div class="tv-stat-box">
+            <span class="tv-stat-label">CALLED PROGRESS</span>
+            <strong id="tv-stats-progress" class="tv-stat-value">0 / 75</strong>
+            <div class="tv-stats-bar"><div id="tv-stats-progress-fill" class="tv-stats-bar-fill"></div></div>
           </div>
-
-          <!-- Near-Win Excitement Alert Banner -->
-          <div id="tv-one-away-banner" class="tv-one-away-banner tv-hidden" role="status" aria-live="polite">
-            <div class="tv-one-away-kicker">ONE NUMBER AWAY!</div>
-            <div id="tv-one-away-detail" class="tv-one-away-detail">--</div>
+          <div class="tv-stat-box">
+            <span class="tv-stat-label">CONNECTED PLAYERS</span>
+            <strong id="tv-stats-players" class="tv-stat-value">0 / 0</strong>
           </div>
-
-          <div id="tv-tracker-list" class="tv-tracker-list">
-            <div class="tv-tracker-empty">Waiting for cards to approach a winning pattern...</div>
+          <div class="tv-stat-box">
+            <span class="tv-stat-label">CARDS IN PLAY</span>
+            <strong id="tv-stats-cards" class="tv-stat-value">0</strong>
+          </div>
+          <div class="tv-stat-box">
+            <span class="tv-stat-label">ROOM CODE</span>
+            <strong id="tv-stats-code" class="tv-stat-value tv-stat-gold">------</strong>
           </div>
         </div>
-
-        <div id="tv-winners-card" class="tv-winners-card tv-hidden" aria-live="assertive">
-          <div class="tv-winners-header">
-            <span class="tv-section-label">WINNERS &amp; CLAIMS</span>
-            <span id="tv-winners-count" class="tv-pill tv-pill-active">0</span>
-          </div>
-          <div id="tv-winners-list" class="tv-winners-list"></div>
-        </div>
-      </aside>
+      </section>
     </main>
 
+    <!-- Bottom Status & Audio Bar -->
     <footer class="tv-footer">
       <div class="tv-footer-metrics">
         <span id="tv-players-metric" class="tv-metric">0 Connected · 0 Players</span>

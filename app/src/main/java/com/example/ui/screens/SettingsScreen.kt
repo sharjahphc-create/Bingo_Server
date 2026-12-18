@@ -97,6 +97,7 @@ fun SettingsScreen(
     onUpdateTvSettings: ((TvDisplaySettings) -> TvDisplaySettings) -> Unit = {},
     onTestTvAnimation: () -> Unit = {},
     onTestTvAnnouncement: () -> Unit = {},
+    onOpenDisplayManager: () -> Unit = {},
     onRefreshBackupSummary: () -> Unit,
     onExportBackup: (suspend (String) -> Result<Unit>) -> Unit,
     onInspectBackupJson: (String, (BackupValidationResult) -> Unit) -> Unit,
@@ -456,7 +457,8 @@ fun SettingsScreen(
                 tvSettings = tvDisplaySettings,
                 onUpdateSettings = onUpdateTvSettings,
                 onTestAnimation = onTestTvAnimation,
-                onTestAnnouncement = onTestTvAnnouncement
+                onTestAnnouncement = onTestTvAnnouncement,
+                onOpenDisplayManager = onOpenDisplayManager
             )
 
             // Security & Access Control Section

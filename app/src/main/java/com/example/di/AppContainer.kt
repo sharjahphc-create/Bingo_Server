@@ -6,6 +6,7 @@ import com.example.data.backup.DatabaseBackupManager
 import com.example.data.local.BingoServerDatabase
 import com.example.data.repository.BingoEngineRepository
 import com.example.data.repository.BingoServerRepository
+import com.example.data.repository.DisplayManagementRepository
 import com.example.data.repository.TvDisplaySettingsStore
 import com.example.engine.AutoCallerController
 import com.example.engine.BingoVoiceAnnouncer
@@ -25,6 +26,7 @@ class AppContainer(private val appContext: Context) {
     val database: BingoServerDatabase = BingoServerDatabase.create(appContext)
     val repository: BingoServerRepository = BingoServerRepository(database)
     val engineRepository: BingoEngineRepository = BingoEngineRepository(database)
+    val displayRepository: DisplayManagementRepository = DisplayManagementRepository(database)
     val backupManager: DatabaseBackupManager = DatabaseBackupManager(database)
     val rateLimiter: RateLimiter = RateLimiter()
     val webSocketHub: WebSocketHub = WebSocketHub(ServerJson)
@@ -51,7 +53,8 @@ class AppContainer(private val appContext: Context) {
         rateLimiter = rateLimiter,
         assetProvider = AndroidWebAssetProvider(appContext),
         autoCallerController = autoCallerController,
-        tvSettingsStore = tvDisplaySettingsStore
+        tvSettingsStore = tvDisplaySettingsStore,
+        displayRepository = displayRepository
     )
 
     fun startServerService(port: Int) {
